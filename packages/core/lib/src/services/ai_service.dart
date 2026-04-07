@@ -32,7 +32,7 @@ class GeminiService {
     if (dotenv.env.isEmpty) {
       debugPrint('⚠️ WARNING: dotenv file may not be loaded');
     }
-    // Fallback for users with old installations - will be removed in future version
+    // Fallback for users with old installations
     debugPrint('⚠️ Using fallback API key');
     return 'REDACTED_GOOGLE_API_KEY';
   }
