@@ -9,11 +9,25 @@ import 'package:core/core.dart';
 import '../providers/cocina_providers.dart';
 import '../providers/user_food_preferences_provider.dart';
 
-class InventoryTab extends ConsumerWidget with AppFeedback {
+class InventoryTab extends ConsumerStatefulWidget {
   const InventoryTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<InventoryTab> createState() => _InventoryTabState();
+}
+
+class _InventoryTabState extends ConsumerState<InventoryTab> with AppFeedback {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(inventoryProvider);
     final foodPrefs = ref.watch(userFoodPreferencesProvider);
     final foodPrefsNotifier = ref.read(userFoodPreferencesProvider.notifier);
@@ -23,7 +37,97 @@ class InventoryTab extends ConsumerWidget with AppFeedback {
           child: CircularProgressIndicator(color: Color(0xFF00C896)));
     }
 
+    // Filter ingredients by search query
+    final filteredIngredients = _searchQuery.isEmpty
+        ? state.ingredients
+        : state.ingredients
+            .where((i) =>
+                i.name.toLowerCase().contains(_searchQuery.toLowerCase()))
+            .toList();
+
+    // Stats calculations
+    final expiringCount =
+        state.ingredients.where((i) => i.isExpiringSoon).length;
+    final expiredCount = state.ingredients.where((i) => i.isExpired).length;
+
     final List<Widget> listChildren = [];
+
+    // Stats Panel (only if not searching)
+    if (_searchQuery.isEmpty) {
+      listChildren.add(
+        Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFF152019),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFF00C896).withAlpha(40)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _StatBadge(
+                  '🟢 ${state.ingredients.length}', 'Total', Colors.white),
+              _StatBadge(
+                  '🟡 $expiringCount', 'Por vencer', const Color(0xFFFFB300)),
+              _StatBadge(
+                  '🔴 $expiredCount', 'Vencidos', const Color(0xFFFF5252)),
+              _StatBadge(
+                  '📂 ${state.ingredients.map((i) => i.primaryCategory).toSet().length}',
+                  'Categorías',
+                  const Color(0xFF00F0FF)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Search bar
+    listChildren.add(
+      Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF2A2A40),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: TextField(
+          controller: _searchCtrl,
+          style: const TextStyle(color: Colors.white),
+          decoration: InputDecoration(
+            hintText: '🔍 Buscar en tu despensa...',
+            hintStyle: const TextStyle(color: Colors.white38),
+            prefixIcon: const Icon(Icons.search, color: Colors.white54),
+            suffixIcon: _searchQuery.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear, color: Colors.white54),
+                    onPressed: () {
+                      setState(() {
+                        _searchCtrl.clear();
+                        _searchQuery = '';
+                      });
+                    },
+                  )
+                : null,
+            border: InputBorder.none,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          ),
+          onChanged: (value) {
+            setState(() => _searchQuery = value.trim());
+          },
+        ),
+      ),
+    );
+
+    if (_searchQuery.isNotEmpty && filteredIngredients.isEmpty) {
+      listChildren.add(const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text('No se encontraron ingredientes',
+              style: TextStyle(color: Colors.white54, fontSize: 14)),
+        ),
+      ));
+    }
 
     // Disliked ingredients section
     listChildren.add(Container(
@@ -98,13 +202,13 @@ class InventoryTab extends ConsumerWidget with AppFeedback {
     ));
 
     final Set<String> categories =
-        state.ingredients.map((i) => i.primaryCategory).toSet();
+        filteredIngredients.map((i) => i.primaryCategory).toSet();
     final sortedCategories = categories.toList()..sort();
 
     // Group by primary category
     for (final cat in sortedCategories) {
       final itemsInCat =
-          state.ingredients.where((i) => i.primaryCategory == cat).toList();
+          filteredIngredients.where((i) => i.primaryCategory == cat).toList();
       if (itemsInCat.isEmpty) continue;
 
       // Sort: Expired -> Expiring Soon -> Others
@@ -157,20 +261,27 @@ class InventoryTab extends ConsumerWidget with AppFeedback {
             await ref.read(inventoryProvider.notifier).load();
           },
           color: const Color(0xFF00C896),
-          child: state.ingredients.isEmpty
+          child: filteredIngredients.isEmpty
               ? Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     const Icon(Icons.kitchen_outlined,
                         size: 64, color: Colors.white12),
                     const SizedBox(height: 12),
-                    const Text('Tu despensa está vacía',
-                        style: TextStyle(color: Colors.white38, fontSize: 17)),
+                    Text(
+                        _searchQuery.isNotEmpty
+                            ? 'No se encontraron resultados para "$_searchQuery"'
+                            : 'Tu despensa está vacía',
+                        style: const TextStyle(
+                            color: Colors.white38, fontSize: 17)),
                     const SizedBox(height: 8),
                     TextButton.icon(
                       onPressed: () => _showAddDialog(context, ref),
                       icon: const Icon(Icons.add, color: Color(0xFF00C896)),
-                      label: const Text('Agregar ingrediente',
-                          style: TextStyle(color: Color(0xFF00C896))),
+                      label: Text(
+                          _searchQuery.isNotEmpty
+                              ? 'Agregar este ingrediente'
+                              : 'Agregar ingrediente',
+                          style: const TextStyle(color: Color(0xFF00C896))),
                     ),
                   ]),
                 )
@@ -968,7 +1079,7 @@ class _AddIngredientSheetState extends ConsumerState<_AddIngredientSheet> {
 
     setState(() => _saving = true);
     try {
-      final gemini = ref.read(geminiServiceProvider);
+      final gemini = ref.read(geminiProvider);
       final jsonResponse =
           await gemini.analyzePantryItems(photoPath: pickedFile.path);
 
@@ -1057,7 +1168,7 @@ class _AddIngredientSheetState extends ConsumerState<_AddIngredientSheet> {
 
     setState(() => _saving = true);
     try {
-      final gemini = ref.read(geminiServiceProvider);
+      final gemini = ref.read(geminiProvider);
       final jsonResponse =
           await gemini.analyzeSinglePantryItem(photoPath: pickedFile.path);
 
@@ -1345,6 +1456,30 @@ class _ReviewMultipleDialogState extends State<_ReviewMultipleDialog> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _StatBadge extends StatelessWidget {
+  final String label;
+  final String subtitle;
+  final Color color;
+
+  const _StatBadge(this.label, this.subtitle, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label,
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.bold)),
+        const SizedBox(height: 2),
+        Text(subtitle, style: TextStyle(color: color, fontSize: 10)),
+      ],
     );
   }
 }
