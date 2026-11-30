@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:core/core.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
@@ -96,6 +97,8 @@ class MyLifeOSUpdateService {
   static bool isVersionGreater(String latest, String current) =>
       MyLifeOSUpdateNotifier.isVersionGreater(latest, current);
 
+  static const _bgChannel = MethodChannel('mylifeos/background_permissions');
+
   /// Descarga e instala el APK automáticamente.
   /// Llama a onProgress con valores de 0.0 a 1.0.
   Future<void> downloadAndInstall({
@@ -117,7 +120,19 @@ class MyLifeOSUpdateService {
         },
       );
 
-      // Abrir el instalador del sistema y verificar resultado
+      // En Android, lanzar el instalador vía canal nativo para limpiar la tarea
+      // anterior de Recientes (evita tarjeta fantasma tras actualizar).
+      if (Platform.isAndroid) {
+        try {
+          final launched = await _bgChannel.invokeMethod<bool>(
+            'installApkAndFinishTask',
+            {'filePath': savePath},
+          );
+          if (launched == true) return;
+        } catch (_) {}
+      }
+
+      // Fallback estándar con OpenFilex
       final openResult = await OpenFilex.open(savePath);
       if (openResult.type != ResultType.done) {
         throw Exception(
