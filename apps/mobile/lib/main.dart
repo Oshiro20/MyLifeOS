@@ -23,10 +23,159 @@ import 'screens/onboarding_screen.dart';
 final _notifications = FlutterLocalNotificationsPlugin();
 final _appNotifications = AppNotificationsService(_notifications);
 void Function(int tab)? _onSelectCocinaTab;
+void Function(String actionId, {String? payload})? _onDispatchUiAction;
+Future<void> Function(NotificationResponse response)? _onForegroundNotifAction;
+NotificationResponse? _pendingColdStartNotifResponse;
 
 const String _bgNotifTaskName = 'com.mylifeos.background.notifications';
 const String _bgNotifUniqueId = 'mylifeos_bg_notifications_id';
 const String _preparedMealsPrefsKey = 'cocina_prepared_meals_v1';
+const String _activeCookingSessionPrefsKey = 'cocina_active_cooking_session_v1';
+const String _pendingOutsideMealsPrefsKey = 'wallet_pending_outside_meals_v1';
+const String _pendingPoultryPrefsKey = 'wallet_pending_poultry_breakdowns_v1';
+
+/// Ejecuta acciones rápidas silenciosas (`showsUserInterface: false`) directamente
+/// desde los botones de la notificación, tanto en background como en foreground.
+Future<bool> _executeQuickNotificationAction(
+  NotificationResponse response, {
+  FlutterLocalNotificationsPlugin? pluginOverride,
+  AppDatabase? existingDb,
+}) async {
+  final actionId = response.actionId ?? '';
+  if (actionId.isEmpty) return false;
+
+  final plugin = pluginOverride ?? _notifications;
+  final service = AppNotificationsService(plugin);
+
+  switch (actionId) {
+    case NotificationActionIds.snooze30m:
+      await service.snoozeNotification(
+        id: response.id ?? AppNotificationsService.lunchId,
+        title: '⏰ Recordatorio pospuesto',
+        body: 'Han pasado 30 min. Toca para continuar en MyLifeOS.',
+        delay: const Duration(minutes: 30),
+        payload: response.payload ?? '/cocina?tab=2',
+      );
+      return true;
+
+    case NotificationActionIds.snooze4h:
+      await service.snoozeNotification(
+        id: response.id ?? AppNotificationsService.expiryId,
+        title: '⚠️ Revisa tu despensa y refri',
+        body: 'Recordatorio pospuesto: revisa ingredientes por vencer hoy.',
+        delay: const Duration(hours: 4),
+        payload: response.payload ?? '/cocina?tab=0',
+      );
+      return true;
+
+    case NotificationActionIds.snooze24h:
+      await service.snoozeNotification(
+        id: response.id ?? AppNotificationsService.laundryId,
+        title: '🧺 Tienes ropa por lavar',
+        body: 'Recordatorio pospuesto desde ayer para tu Armario.',
+        delay: const Duration(hours: 24),
+        payload: '/armario',
+      );
+      return true;
+
+    case NotificationActionIds.timerPlus5m:
+      var recipeName = 'Tu receta';
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(_activeCookingSessionPrefsKey);
+        if (raw != null && raw.isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            final map = Map<String, dynamic>.from(decoded);
+            recipeName = map['recipeName']?.toString() ?? recipeName;
+            final startedAt =
+                DateTime.tryParse(map['startedAt']?.toString() ?? '') ??
+                    DateTime.now();
+            final elapsed = DateTime.now().difference(startedAt).inMinutes;
+            final prevDur =
+                (map['estimatedDurationMinutes'] as num?)?.toInt() ?? elapsed;
+            map['estimatedDurationMinutes'] =
+                (prevDur > elapsed ? prevDur : elapsed) + 5;
+            await prefs.setString(
+              _activeCookingSessionPrefsKey,
+              jsonEncode(map),
+            );
+          }
+        }
+      } catch (_) {}
+      await service.scheduleCookingTimer(recipeName: recipeName, minutes: 5);
+      return true;
+
+    case NotificationActionIds.servePrepared:
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(_preparedMealsPrefsKey);
+        if (raw != null && raw.isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is List) {
+            final list = decoded
+                .whereType<Map>()
+                .map((m) => Map<String, dynamic>.from(m))
+                .toList();
+            final idx = list.indexWhere(
+              (m) => ((m['remainingServings'] as num?)?.toDouble() ?? 0) > 0,
+            );
+            if (idx != -1) {
+              final cur =
+                  (list[idx]['remainingServings'] as num?)?.toDouble() ?? 1.0;
+              final next = (cur - 1.0).clamp(0.0, cur);
+              if (next <= 0.01) {
+                list.removeAt(idx);
+              } else {
+                list[idx]['remainingServings'] =
+                    double.parse(next.toStringAsFixed(2));
+              }
+              await prefs.setString(_preparedMealsPrefsKey, jsonEncode(list));
+            }
+          }
+        }
+      } catch (_) {}
+      await plugin.cancel(AppNotificationsService.urgentLeftoverId);
+      return true;
+
+    case NotificationActionIds.laundryDone:
+      AppDatabase? localDb;
+      try {
+        final db = existingDb ?? (localDb = AppDatabase());
+        final armarioRepo = ArmarioRepository(db);
+        final garments = await armarioRepo.getAllGarments();
+        for (final g in garments) {
+          if (!g.isClean) {
+            await armarioRepo.toggleClean(g.id);
+          }
+        }
+        await plugin.cancel(AppNotificationsService.laundryId);
+      } catch (e) {
+        developer.log('Background laundryDone error: $e',
+            name: 'MyLifeOS.Notifications');
+      } finally {
+        await localDb?.close();
+      }
+      return true;
+  }
+
+  return false;
+}
+
+@pragma('vm:entry-point')
+Future<void> _onBackgroundNotificationResponse(
+  NotificationResponse response,
+) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  AppNotificationsService.ensureTimeZonesInitialized();
+  final bgPlugin = FlutterLocalNotificationsPlugin();
+  await bgPlugin.initialize(
+    const InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+    ),
+  );
+  await _executeQuickNotificationAction(response, pluginOverride: bgPlugin);
+}
 
 /// Construye el contexto real de notificaciones directamente desde SQLite + SharedPreferences
 /// para evitar condiciones de carrera con providers aún cargando y poder usarse en WorkManager.
@@ -46,21 +195,63 @@ Future<SmartNotificationContext> _buildSmartNotificationContextFromDb(
 
   final garments = await armarioRepo.getAllGarments();
   final dirtyCount = garments.where((g) => !g.isClean).length;
+  final cleanGarments = garments.where((g) => g.isClean).toList();
 
   final recipes = await cocinaRepo.getAllRecipes();
   final weeklyEntries = await cocinaRepo.getWeeklyMenu();
-  final today = DateTime.now().weekday;
+  final shoppingItems = await cocinaRepo.getShoppingList();
+  final pendingShoppingCount = shoppingItems.where((i) => !i.bought).length;
 
-  String? nameFor(int mealType) {
+  final now = DateTime.now();
+  final today = now.weekday;
+  final tomorrow = (today % 7) + 1;
+
+  Recipe? recipeFor(int weekday, int mealType) {
     final entry = weeklyEntries
-        .where((e) => e.dayOfWeek == today && e.mealType == mealType)
+        .where((e) => e.dayOfWeek == weekday && e.mealType == mealType)
         .firstOrNull;
     if (entry == null) return null;
-    return recipes.where((r) => r.id == entry.recipeId).firstOrNull?.name;
+    return recipes.where((r) => r.id == entry.recipeId).firstOrNull;
+  }
+
+  // Preparación nocturna para mañana: menestras por remojar o insumos en congelador
+  final tomorrowPrepHints = <String>[];
+  final legumeRegex = RegExp(
+    r'\b(lentej|frijol|frejol|garbanz|pallar|alverja|menestra|poroto|haba)\b',
+    caseSensitive: false,
+  );
+  final frozenPantry = rawPantry
+      .where((i) => (i.storageArea ?? '').toLowerCase().contains('congel'))
+      .toList();
+  for (final slot in const [0, 1, 2]) {
+    final r = recipeFor(tomorrow, slot);
+    if (r == null) continue;
+    final text = IngredientMatcher.normalizeText(
+      '${r.name} ${r.ingredients.map((i) => i.ingredientName).join(' ')}',
+    );
+    if (legumeRegex.hasMatch(text)) {
+      final hint = 'Remojar menestra para "${r.name}"';
+      if (!tomorrowPrepHints.contains(hint)) tomorrowPrepHints.add(hint);
+    }
+    for (final frozen in frozenPantry) {
+      final fNorm = IngredientMatcher.normalizeText(frozen.name);
+      if (fNorm.isNotEmpty && text.contains(fNorm)) {
+        final hint = 'Descongelar ${frozen.name} para "${r.name}"';
+        if (!tomorrowPrepHints.contains(hint)) tomorrowPrepHints.add(hint);
+      }
+    }
   }
 
   int preparedCount = 0;
   String? firstPreparedName;
+  int urgentPreparedCount = 0;
+  String? urgentPreparedName;
+  int pendingOutsideCount = 0;
+  String? firstOutsideName;
+  int pendingPoultryCount = 0;
+  int? remainingProtein;
+  int? remainingCalories;
+
   try {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_preparedMealsPrefsKey);
@@ -76,19 +267,112 @@ Future<SmartNotificationContext> _buildSmartNotificationContextFromDb(
         if (active.isNotEmpty) {
           firstPreparedName = active.first['recipeName']?.toString();
         }
+        for (final m in active) {
+          final exp = DateTime.tryParse(m['expiresAt']?.toString() ?? '');
+          if (exp != null &&
+              exp.isAfter(now) &&
+              exp.difference(now).inHours <= 24) {
+            urgentPreparedCount++;
+            urgentPreparedName ??= m['recipeName']?.toString();
+          }
+        }
+      }
+    }
+
+    final rawOutside = prefs.getString(_pendingOutsideMealsPrefsKey);
+    if (rawOutside != null && rawOutside.isNotEmpty) {
+      final decoded = jsonDecode(rawOutside);
+      if (decoded is List) {
+        final list = decoded.whereType<Map>().toList();
+        pendingOutsideCount = list.length;
+        if (list.isNotEmpty) {
+          firstOutsideName = list.first['mealName']?.toString();
+        }
+      }
+    }
+
+    final rawPoultry = prefs.getString(_pendingPoultryPrefsKey);
+    if (rawPoultry != null && rawPoultry.isNotEmpty) {
+      final decoded = jsonDecode(rawPoultry);
+      if (decoded is List) {
+        pendingPoultryCount = decoded.length;
+      }
+    }
+
+    // Calcular saldo nutricional de hoy (si hay perfil corporal o comidas registradas)
+    final bodyRaw = prefs.getString('mylifeos_body_composition_profile_v1');
+    if (bodyRaw != null && bodyRaw.isNotEmpty) {
+      final bodyMap = jsonDecode(bodyRaw);
+      if (bodyMap is Map) {
+        final profile = BodyCompositionProfile.fromJson(
+          Map<String, dynamic>.from(bodyMap),
+        );
+        final targets = BodyNutritionCalculator.calculateTargets(profile);
+        if (targets.isPersonalized) {
+          final fcRepo = FoodCoachRepository(
+            db,
+            GeminiService(
+              connectivity: ConnectivityService(),
+              cache: OfflineCacheService(),
+              apiKey: '',
+            ),
+          );
+          final stats = await fcRepo.getWeeklyStats();
+          final budget = DailyMacroBudget(
+            targets: targets,
+            consumedCalories: stats.todayCalories,
+            consumedProtein: stats.todayProtein,
+            consumedCarbs: stats.todayCarbs,
+            consumedFat: stats.todayFat,
+          );
+          remainingProtein = budget.remainingProtein.round();
+          remainingCalories = budget.remainingCalories.round();
+        }
       }
     }
   } catch (_) {}
+
+  String? ootdSummary;
+  if (cleanGarments.length >= 2) {
+    final top = cleanGarments
+        .where((g) =>
+            g.type == GarmentType.shirt ||
+            g.type == GarmentType.tshirt ||
+            g.type == GarmentType.polo ||
+            g.type == GarmentType.hoodie ||
+            g.type == GarmentType.sweater)
+        .firstOrNull;
+    final bottom = cleanGarments
+        .where((g) =>
+            g.type == GarmentType.pants ||
+            g.type == GarmentType.jeans ||
+            g.type == GarmentType.shorts)
+        .firstOrNull;
+    if (top != null && bottom != null) {
+      ootdSummary = '${top.name} + ${bottom.name}';
+    }
+  }
 
   return SmartNotificationContext(
     expiringPantryCount: expiringItems.length,
     expiringPantryNames: expiringItems.map((e) => e.name).toList(),
     preparedMealsCount: preparedCount,
     firstPreparedMealName: firstPreparedName,
+    urgentPreparedMealsCount: urgentPreparedCount,
+    urgentPreparedMealName: urgentPreparedName,
     dirtyGarmentsCount: dirtyCount,
-    todayBreakfastName: nameFor(0),
-    todayLunchName: nameFor(1),
-    todayDinnerName: nameFor(2),
+    todayBreakfastName: recipeFor(today, 0)?.name,
+    todayLunchName: recipeFor(today, 1)?.name,
+    todayDinnerName: recipeFor(today, 2)?.name,
+    tomorrowPrepHints: tomorrowPrepHints,
+    pendingOutsideMealsCount: pendingOutsideCount,
+    firstOutsideMealName: firstOutsideName,
+    remainingProteinGrams: remainingProtein,
+    remainingCalories: remainingCalories,
+    pendingShoppingCount: pendingShoppingCount,
+    hasWeeklyPlanThisWeek: weeklyEntries.isNotEmpty,
+    ootdSummary: ootdSummary,
+    pendingPoultryCount: pendingPoultryCount,
   );
 }
 
@@ -105,6 +389,18 @@ void _myLifeOSBackgroundDispatcher() {
           checkpointDbFn: () => bgDb!.checkpointWal(),
         );
         final ok = await AutoBackupService.runScheduledBackup(backupService);
+        if (!ok) {
+          final bgPlugin = FlutterLocalNotificationsPlugin();
+          await bgPlugin.initialize(
+            const InitializationSettings(
+              android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+            ),
+          );
+          await AppNotificationsService(bgPlugin).showBackupWarningNotification(
+            body:
+                'El respaldo automático de hoy no pudo completarse. Toca para revisar en Ajustes.',
+          );
+        }
         return Future.value(ok);
       } catch (e) {
         developer.log('Background auto-backup error: $e',
@@ -134,6 +430,23 @@ void _myLifeOSBackgroundDispatcher() {
         settings: settings,
         context: ctx,
       );
+
+      // Revisar salud del respaldo automático (>7 días sin respaldo exitoso)
+      try {
+        if (await AutoBackupService.isEnabled()) {
+          final info = await AutoBackupService.getLastRunInfo();
+          final lastDt = info.lastRunIso != null
+              ? DateTime.tryParse(info.lastRunIso!)
+              : null;
+          if (lastDt != null && DateTime.now().difference(lastDt).inDays >= 7) {
+            await AppNotificationsService(bgPlugin)
+                .showBackupWarningNotification(
+              body:
+                  'Han pasado más de 7 días desde tu último respaldo automático.',
+            );
+          }
+        }
+      } catch (_) {}
 
       // Revisar actualizaciones también con la app cerrada (silencioso si no hay red)
       try {
@@ -239,28 +552,34 @@ Future<void> main() async {
   // Capturar errores de Zone (errores asíncronos no manejados)
   runZonedGuarded(
     () async {
-      // Inicializar zonas horarias y notificaciones locales con handler de navegación
+      // Inicializar zonas horarias y notificaciones locales con handler de navegación y acciones rápidas
       AppNotificationsService.ensureTimeZonesInitialized();
       await _notifications.initialize(
         const InitializationSettings(
           android: AndroidInitializationSettings('@mipmap/ic_launcher'),
         ),
         onDidReceiveNotificationResponse: (NotificationResponse response) {
-          final payload = response.payload ?? '';
-          if (payload == 'update_walletai') {
-            _router.go('/finanzas');
-          } else if (payload == 'update_mylifeos') {
-            _router.go('/home');
-          } else if (payload.startsWith('/cocina')) {
-            final uri = Uri.tryParse(payload);
-            final tab = int.tryParse(uri?.queryParameters['tab'] ?? '');
-            if (tab != null) _onSelectCocinaTab?.call(tab);
-            _router.go('/cocina');
-          } else if (payload.startsWith('/')) {
-            _router.go(payload);
+          final handler = _onForegroundNotifAction;
+          if (handler != null) {
+            unawaited(handler(response));
+          } else {
+            _pendingColdStartNotifResponse = response;
           }
         },
+        onDidReceiveBackgroundNotificationResponse:
+            _onBackgroundNotificationResponse,
       );
+
+      // Capturar notificación que abrió la app en frío (cold start)
+      try {
+        final launchDetails =
+            await _notifications.getNotificationAppLaunchDetails();
+        if (launchDetails?.didNotificationLaunchApp == true &&
+            launchDetails?.notificationResponse != null) {
+          _pendingColdStartNotifResponse = launchDetails!.notificationResponse;
+        }
+      } catch (_) {}
+
       unawaited(_appNotifications.requestPermissions());
 
       // Inicializar backup automático y tarea periódica de notificaciones en segundo plano
@@ -395,7 +714,24 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
     _onSelectCocinaTab = (tab) {
       if (mounted) ref.read(cocinaTabProvider.notifier).setTab(tab);
     };
+    _onDispatchUiAction = (actionId, {String? payload}) {
+      if (mounted) {
+        ref
+            .read(pendingUiActionProvider.notifier)
+            .dispatch(actionId, payload: payload);
+      }
+    };
+    _onForegroundNotifAction = _handleNotificationResponse;
     _scheduleNotificationsSync();
+
+    // Si la app se abrió en frío desde una notificación, navegar directo a su destino
+    final coldLaunch = _pendingColdStartNotifResponse;
+    if (coldLaunch != null) {
+      _pendingColdStartNotifResponse = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_handleNotificationResponse(coldLaunch));
+      });
+    }
 
     // Listen to media sharing incoming links while the app is in memory
     _intentDataStreamSubscription = ReceiveSharingIntent.instance
@@ -410,6 +746,82 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
         .then((List<SharedMediaFile> value) {
       _handleSharedMedia(value);
     });
+  }
+
+  Future<void> _handleNotificationResponse(
+    NotificationResponse response,
+  ) async {
+    final actionId = response.actionId ?? '';
+    final payload = response.payload ?? '';
+
+    // 1. Acciones rápidas silenciosas (si llegan con la app abierta)
+    if (actionId == NotificationActionIds.snooze30m ||
+        actionId == NotificationActionIds.snooze4h ||
+        actionId == NotificationActionIds.snooze24h ||
+        actionId == NotificationActionIds.timerPlus5m ||
+        actionId == NotificationActionIds.servePrepared ||
+        actionId == NotificationActionIds.laundryDone) {
+      await _executeQuickNotificationAction(response, existingDb: _db);
+      if (!mounted) return;
+      if (actionId == NotificationActionIds.timerPlus5m) {
+        ref.read(cookingSessionProvider.notifier).extendTimerMinutes(5);
+      } else if (actionId == NotificationActionIds.servePrepared) {
+        ref.invalidate(preparedMealsProvider);
+      } else if (actionId == NotificationActionIds.laundryDone) {
+        ref.invalidate(armarioProvider);
+      }
+      _scheduleNotificationsSync();
+      return;
+    }
+
+    // 2. Acciones rápidas que abren una pantalla o flujo directo
+    switch (actionId) {
+      case NotificationActionIds.rescueRecipes:
+        _onSelectCocinaTab?.call(0);
+        _onDispatchUiAction?.call(NotificationActionIds.rescueRecipes);
+        _router.go('/cocina');
+        return;
+      case NotificationActionIds.timerFinish:
+        _onDispatchUiAction?.call(NotificationActionIds.timerFinish);
+        _router.go('/cocina');
+        return;
+      case NotificationActionIds.cookNow:
+        _onSelectCocinaTab?.call(2);
+        _router.go('/cocina');
+        return;
+      case NotificationActionIds.openFoodCoach:
+        _router.go('/foodcoach');
+        return;
+      case NotificationActionIds.openShopping:
+        _onSelectCocinaTab?.call(4);
+        _router.go('/cocina');
+        return;
+      case NotificationActionIds.openWeeklyPlan:
+        _onSelectCocinaTab?.call(5);
+        _router.go('/cocina');
+        return;
+      case NotificationActionIds.openArmario:
+        _router.go('/armario');
+        return;
+    }
+
+    // 3. Navegación por payload estándar
+    if (payload == 'update_walletai') {
+      _router.go('/finanzas');
+    } else if (payload == 'update_mylifeos') {
+      _router.go('/home');
+    } else if (payload.startsWith('/cocina')) {
+      final uri = Uri.tryParse(payload);
+      final tab = int.tryParse(uri?.queryParameters['tab'] ?? '');
+      final action = uri?.queryParameters['action'];
+      if (tab != null) _onSelectCocinaTab?.call(tab);
+      if (action != null && action.isNotEmpty) {
+        _onDispatchUiAction?.call(action, payload: payload);
+      }
+      _router.go('/cocina');
+    } else if (payload.startsWith('/')) {
+      _router.go(payload);
+    }
   }
 
   @override
@@ -473,6 +885,18 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
         addedLabels.add(
           '🍽️ FoodCoach: ${batch.outsideMeals.first.mealName}',
         );
+        unawaited(
+          ref
+              .read(appNotificationsServiceProvider)
+              .showWalletActionNotification(
+                title: '🍽️ Comida fuera detectada (WalletAI)',
+                body:
+                    '¿Evaluamos "${batch.outsideMeals.first.mealName}" en FoodCoach?',
+                payload: '/foodcoach',
+                actionLabel: '📊 Evaluar',
+                actionId: NotificationActionIds.openFoodCoach,
+              ),
+        );
       }
 
       if (batch.poultryBreakdowns.isNotEmpty) {
@@ -481,6 +905,18 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
             .enqueue(batch.poultryBreakdowns);
         addedLabels.add(
           '🍗 ${batch.poultryBreakdowns.first.itemName}: toca Despensa para dividir en presas',
+        );
+        unawaited(
+          ref
+              .read(appNotificationsServiceProvider)
+              .showWalletActionNotification(
+                title: '🍗 Pollo detectado en WalletAI',
+                body:
+                    'Divide "${batch.poultryBreakdowns.first.itemName}" en presas dentro de tu Despensa.',
+                payload: '/cocina?tab=0',
+                actionLabel: '🍗 Abrir Despensa',
+                actionId: NotificationActionIds.rescueRecipes,
+              ),
         );
       }
 
@@ -584,6 +1020,8 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
   void dispose() {
     _notifSyncDebounce?.cancel();
     _onSelectCocinaTab = null;
+    _onDispatchUiAction = null;
+    _onForegroundNotifAction = null;
     WidgetsBinding.instance.removeObserver(this);
     _intentDataStreamSubscription?.cancel();
     super.dispose();
@@ -607,6 +1045,12 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
         armarioProvider, (_, __) => _scheduleNotificationsSync());
     ref.listen<WeeklyMenuState>(
         weeklyMenuProvider, (_, __) => _scheduleNotificationsSync());
+    ref.listen<List<PendingOutsideMeal>>(
+        pendingOutsideMealsProvider, (_, __) => _scheduleNotificationsSync());
+    ref.listen<List<PendingPoultryBreakdown>>(pendingPoultryBreakdownsProvider,
+        (_, __) => _scheduleNotificationsSync());
+    ref.listen<int>(todayMacrosRefreshTickProvider,
+        (_, __) => _scheduleNotificationsSync());
     final themeMode = ref.watch(themeModeProvider);
     return MaterialApp.router(
       title: 'MyLifeOS',
@@ -743,8 +1187,8 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
       );
 }
 
-// ── App Shell con NavigationBar ──────────────────────────────────────────────
-class _AppShell extends StatelessWidget {
+// ── App Shell con NavigationBar y Banner global de cocción ───────────────────
+class _AppShell extends ConsumerWidget {
   final StatefulNavigationShell navigationShell;
   const _AppShell({required this.navigationShell});
 
@@ -758,9 +1202,19 @@ class _AppShell extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cookingSession = ref.watch(cookingSessionProvider);
     return Scaffold(
-      body: navigationShell,
+      body: Column(
+        children: [
+          if (cookingSession != null)
+            SafeArea(
+              bottom: false,
+              child: CookingSessionBanner(session: cookingSession),
+            ),
+          Expanded(child: navigationShell),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: navigationShell.currentIndex,
         onDestinationSelected: (i) => navigationShell.goBranch(

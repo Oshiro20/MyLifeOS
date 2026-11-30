@@ -425,6 +425,61 @@ void main() {
       expect(dinnerCopy.title, contains('lista en refri'));
       expect(dinnerCopy.body, contains('Pollo frito con lentejas'));
     });
+
+    test('respeta horas silenciosas y programa días específicos de lavado/plan', () {
+      const settings = NotificationSettings(
+        laundryWeekdays: [3, 6],
+        prepNightEnabled: true,
+        prepNightTime: DailyNotificationTime(21, 0),
+        foodCoachEveningEnabled: true,
+        foodCoachTime: DailyNotificationTime(20, 15),
+        outfitMorningEnabled: true,
+        outfitTime: DailyNotificationTime(6, 30),
+        weeklyPlanReminderEnabled: true,
+        weeklyPlanWeekday: DateTime.sunday,
+        weeklyPlanTime: DailyNotificationTime(17, 30),
+        quietHoursEnabled: true,
+        quietStart: DailyNotificationTime(22, 30),
+        quietEnd: DailyNotificationTime(7, 0),
+      );
+
+      final roundTrip = NotificationSettings.fromJson(settings.toJson());
+      expect(roundTrip.laundryWeekdays, [3, 6]);
+      expect(roundTrip.prepNightTime.format24h(), '21:00');
+      expect(roundTrip.weeklyPlanWeekday, DateTime.sunday);
+      expect(roundTrip.quietHoursEnabled, isTrue);
+
+      // 23:15 y 06:30 caen dentro de 22:30..07:00 y deben ajustarse a 07:00
+      expect(roundTrip.isInQuietHours(const DailyNotificationTime(23, 15)), isTrue);
+      expect(roundTrip.isInQuietHours(const DailyNotificationTime(6, 30)), isTrue);
+      expect(roundTrip.isInQuietHours(const DailyNotificationTime(12, 0)), isFalse);
+      expect(
+        roundTrip.adjustForQuietHours(const DailyNotificationTime(6, 30)).format24h(),
+        '07:00',
+      );
+      expect(
+        roundTrip.adjustForQuietHours(const DailyNotificationTime(12, 0)).format24h(),
+        '12:00',
+      );
+    });
+  });
+
+  group('PendingUiActionNotifier', () {
+    test('despacha y limpia acciones UI desde notificaciones', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      expect(container.read(pendingUiActionProvider), isNull);
+      container
+          .read(pendingUiActionProvider.notifier)
+          .dispatch(NotificationActionIds.rescueRecipes, payload: '/cocina?tab=0');
+      final action = container.read(pendingUiActionProvider);
+      expect(action?.actionId, NotificationActionIds.rescueRecipes);
+      expect(action?.payload, '/cocina?tab=0');
+
+      container.read(pendingUiActionProvider.notifier).clear();
+      expect(container.read(pendingUiActionProvider), isNull);
+    });
   });
 
   group('BodyProfileNotifier', () {

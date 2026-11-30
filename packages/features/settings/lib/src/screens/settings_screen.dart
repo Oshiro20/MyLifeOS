@@ -735,7 +735,7 @@ class _NotificationsSectionState extends ConsumerState<_NotificationsSection>
               ),
             ),
             subtitle: Text(
-              'Aviso a las ${settings.laundryTime.format24h()} si tienes prendas por lavar',
+              'Aviso a las ${settings.laundryTime.format24h()} con botón "Ya lavé todo"',
               style: TextStyle(color: muted, fontSize: 11.5),
             ),
             value: settings.laundryReminderEnabled,
@@ -743,6 +743,304 @@ class _NotificationsSectionState extends ConsumerState<_NotificationsSection>
             onChanged: (v) =>
                 notifier.update(settings.copyWith(laundryReminderEnabled: v)),
           ),
+          if (settings.laundryReminderEnabled)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ActionChip(
+                    avatar: const Text('🧺', style: TextStyle(fontSize: 13)),
+                    label: Text(
+                      'Hora lavado ${settings.laundryTime.format24h()}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: () => _pickTime(
+                      context,
+                      settings.laundryTime,
+                      (t) => notifier.update(settings.copyWith(laundryTime: t)),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      for (final day in const [
+                        (1, 'L'),
+                        (2, 'M'),
+                        (3, 'X'),
+                        (4, 'J'),
+                        (5, 'V'),
+                        (6, 'S'),
+                        (7, 'D'),
+                      ])
+                        FilterChip(
+                          label: Text(day.$2,
+                              style: const TextStyle(fontSize: 11)),
+                          selected: settings.laundryWeekdays.contains(day.$1),
+                          selectedColor:
+                              const Color(0xFF00C896).withValues(alpha: 0.22),
+                          showCheckmark: false,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          onSelected: (sel) {
+                            final next = Set<int>.from(settings.laundryWeekdays);
+                            if (sel) {
+                              next.add(day.$1);
+                            } else if (next.length > 1) {
+                              next.remove(day.$1);
+                            }
+                            final sorted = next.toList()..sort();
+                            notifier.update(
+                                settings.copyWith(laundryWeekdays: sorted));
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          SwitchListTile.adaptive(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'Prep nocturno (remojar / descongelar)',
+              style: TextStyle(
+                color: textColor,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              'Avisa a las ${settings.prepNightTime.format24h()} si mañana tocan menestras o congelados',
+              style: TextStyle(color: muted, fontSize: 11.5),
+            ),
+            value: settings.prepNightEnabled,
+            activeTrackColor: const Color(0xFF00C896),
+            onChanged: (v) =>
+                notifier.update(settings.copyWith(prepNightEnabled: v)),
+          ),
+          if (settings.prepNightEnabled)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _pickTime(
+                  context,
+                  settings.prepNightTime,
+                  (t) => notifier.update(settings.copyWith(prepNightTime: t)),
+                ),
+                icon: const Icon(Icons.schedule,
+                    size: 15, color: Color(0xFF00C896)),
+                label: Text(
+                  'Hora prep (${settings.prepNightTime.format24h()})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF00C896),
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                ),
+              ),
+            ),
+          SwitchListTile.adaptive(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'Cierre nutricional (FoodCoach)',
+              style: TextStyle(
+                color: textColor,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              'Comidas fuera pendientes o saldo de proteína a las ${settings.foodCoachTime.format24h()}',
+              style: TextStyle(color: muted, fontSize: 11.5),
+            ),
+            value: settings.foodCoachEveningEnabled,
+            activeTrackColor: const Color(0xFF00C896),
+            onChanged: (v) =>
+                notifier.update(settings.copyWith(foodCoachEveningEnabled: v)),
+          ),
+          if (settings.foodCoachEveningEnabled)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _pickTime(
+                  context,
+                  settings.foodCoachTime,
+                  (t) => notifier.update(settings.copyWith(foodCoachTime: t)),
+                ),
+                icon: const Icon(Icons.schedule,
+                    size: 15, color: Color(0xFF00C896)),
+                label: Text(
+                  'Hora FoodCoach (${settings.foodCoachTime.format24h()})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF00C896),
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                ),
+              ),
+            ),
+          SwitchListTile.adaptive(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'Outfit matutino (Armario)',
+              style: TextStyle(
+                color: textColor,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              'Sugerencia rápida de prendas limpias a las ${settings.outfitTime.format24h()}',
+              style: TextStyle(color: muted, fontSize: 11.5),
+            ),
+            value: settings.outfitMorningEnabled,
+            activeTrackColor: const Color(0xFF00C896),
+            onChanged: (v) =>
+                notifier.update(settings.copyWith(outfitMorningEnabled: v)),
+          ),
+          if (settings.outfitMorningEnabled)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _pickTime(
+                  context,
+                  settings.outfitTime,
+                  (t) => notifier.update(settings.copyWith(outfitTime: t)),
+                ),
+                icon: const Icon(Icons.schedule,
+                    size: 15, color: Color(0xFF00C896)),
+                label: Text(
+                  'Hora outfit (${settings.outfitTime.format24h()})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF00C896),
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                ),
+              ),
+            ),
+          SwitchListTile.adaptive(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'Plan Semanal y Lista de compras',
+              style: TextStyle(
+                color: textColor,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              'Recordatorio semanal (${const ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][settings.weeklyPlanWeekday]} ${settings.weeklyPlanTime.format24h()})',
+              style: TextStyle(color: muted, fontSize: 11.5),
+            ),
+            value: settings.weeklyPlanReminderEnabled,
+            activeTrackColor: const Color(0xFF00C896),
+            onChanged: (v) => notifier
+                .update(settings.copyWith(weeklyPlanReminderEnabled: v)),
+          ),
+          if (settings.weeklyPlanReminderEnabled)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ActionChip(
+                    avatar: const Text('📅', style: TextStyle(fontSize: 13)),
+                    label: Text(
+                      'Hora ${settings.weeklyPlanTime.format24h()}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: () => _pickTime(
+                      context,
+                      settings.weeklyPlanTime,
+                      (t) =>
+                          notifier.update(settings.copyWith(weeklyPlanTime: t)),
+                    ),
+                  ),
+                  for (final d in const [(6, 'Sáb'), (7, 'Dom'), (1, 'Lun')])
+                    ChoiceChip(
+                      label: Text(d.$2, style: const TextStyle(fontSize: 11.5)),
+                      selected: settings.weeklyPlanWeekday == d.$1,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => notifier.update(
+                          settings.copyWith(weeklyPlanWeekday: d.$1)),
+                    ),
+                ],
+              ),
+            ),
+          SwitchListTile.adaptive(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'Horario silencioso (No molestar)',
+              style: TextStyle(
+                color: textColor,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              settings.quietHoursEnabled
+                  ? 'Sin alertas de ${settings.quietStart.format24h()} a ${settings.quietEnd.format24h()} (excepto temporizador)'
+                  : 'Desactivado: respeta tus horarios configurados',
+              style: TextStyle(color: muted, fontSize: 11.5),
+            ),
+            value: settings.quietHoursEnabled,
+            activeTrackColor: const Color(0xFF00C896),
+            onChanged: (v) =>
+                notifier.update(settings.copyWith(quietHoursEnabled: v)),
+          ),
+          if (settings.quietHoursEnabled)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ActionChip(
+                    avatar: const Text('🌙', style: TextStyle(fontSize: 13)),
+                    label: Text(
+                      'Desde ${settings.quietStart.format24h()}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: () => _pickTime(
+                      context,
+                      settings.quietStart,
+                      (t) => notifier.update(settings.copyWith(quietStart: t)),
+                    ),
+                  ),
+                  ActionChip(
+                    avatar: const Text('☀️', style: TextStyle(fontSize: 13)),
+                    label: Text(
+                      'Hasta ${settings.quietEnd.format24h()}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: () => _pickTime(
+                      context,
+                      settings.quietEnd,
+                      (t) => notifier.update(settings.copyWith(quietEnd: t)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: 10),
           Row(
             children: [

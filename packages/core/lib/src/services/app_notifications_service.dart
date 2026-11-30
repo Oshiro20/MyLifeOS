@@ -9,11 +9,30 @@ import 'package:timezone/timezone.dart' as tz;
 
 const _notifSettingsPrefsKey = 'mylifeos_notification_settings_v1';
 
+/// IDs estandarizados de botones de acción rápida en notificaciones Android.
+class NotificationActionIds {
+  static const String cookNow = 'cook_now';
+  static const String servePrepared = 'serve_prepared';
+  static const String snooze30m = 'snooze_30m';
+  static const String timerPlus5m = 'timer_plus_5m';
+  static const String timerFinish = 'timer_finish';
+  static const String rescueRecipes = 'rescue_recipes';
+  static const String snooze4h = 'snooze_4h';
+  static const String laundryDone = 'laundry_done';
+  static const String snooze24h = 'snooze_24h';
+  static const String openFoodCoach = 'open_foodcoach';
+  static const String openShopping = 'open_shopping';
+  static const String openWeeklyPlan = 'open_weekly_plan';
+  static const String openArmario = 'open_armario';
+}
+
 class DailyNotificationTime {
   final int hour;
   final int minute;
 
   const DailyNotificationTime(this.hour, this.minute);
+
+  int get totalMinutes => hour * 60 + minute;
 
   String format24h() =>
       '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
@@ -53,6 +72,19 @@ class NotificationSettings {
   final bool cookingTimerEnabled;
   final bool laundryReminderEnabled;
   final DailyNotificationTime laundryTime;
+  final List<int> laundryWeekdays; // 1=Lun .. 7=Dom
+  final bool prepNightEnabled;
+  final DailyNotificationTime prepNightTime;
+  final bool foodCoachEveningEnabled;
+  final DailyNotificationTime foodCoachTime;
+  final bool outfitMorningEnabled;
+  final DailyNotificationTime outfitTime;
+  final bool weeklyPlanReminderEnabled;
+  final int weeklyPlanWeekday; // 1=Lun .. 7=Dom
+  final DailyNotificationTime weeklyPlanTime;
+  final bool quietHoursEnabled;
+  final DailyNotificationTime quietStart;
+  final DailyNotificationTime quietEnd;
 
   const NotificationSettings({
     this.mealsEnabled = true,
@@ -64,7 +96,38 @@ class NotificationSettings {
     this.cookingTimerEnabled = true,
     this.laundryReminderEnabled = true,
     this.laundryTime = const DailyNotificationTime(19, 30),
+    this.laundryWeekdays = const [1, 2, 3, 4, 5, 6, 7],
+    this.prepNightEnabled = true,
+    this.prepNightTime = const DailyNotificationTime(20, 30),
+    this.foodCoachEveningEnabled = true,
+    this.foodCoachTime = const DailyNotificationTime(20, 0),
+    this.outfitMorningEnabled = true,
+    this.outfitTime = const DailyNotificationTime(7, 15),
+    this.weeklyPlanReminderEnabled = true,
+    this.weeklyPlanWeekday = DateTime.sunday,
+    this.weeklyPlanTime = const DailyNotificationTime(17, 0),
+    this.quietHoursEnabled = false,
+    this.quietStart = const DailyNotificationTime(22, 30),
+    this.quietEnd = const DailyNotificationTime(7, 0),
   });
+
+  /// Retorna `true` si [time] cae dentro de la franja silenciosa activa.
+  bool isInQuietHours(DailyNotificationTime time) {
+    if (!quietHoursEnabled) return false;
+    final t = time.totalMinutes;
+    final start = quietStart.totalMinutes;
+    final end = quietEnd.totalMinutes;
+    if (start == end) return false;
+    if (start < end) {
+      return t >= start && t < end;
+    }
+    // Franja cruza medianoche (ej. 22:30 -> 07:00)
+    return t >= start || t < end;
+  }
+
+  /// Si [time] cae en horas silenciosas, la desplaza al fin de la franja silenciosa.
+  DailyNotificationTime adjustForQuietHours(DailyNotificationTime time) =>
+      isInQuietHours(time) ? quietEnd : time;
 
   NotificationSettings copyWith({
     bool? mealsEnabled,
@@ -76,6 +139,19 @@ class NotificationSettings {
     bool? cookingTimerEnabled,
     bool? laundryReminderEnabled,
     DailyNotificationTime? laundryTime,
+    List<int>? laundryWeekdays,
+    bool? prepNightEnabled,
+    DailyNotificationTime? prepNightTime,
+    bool? foodCoachEveningEnabled,
+    DailyNotificationTime? foodCoachTime,
+    bool? outfitMorningEnabled,
+    DailyNotificationTime? outfitTime,
+    bool? weeklyPlanReminderEnabled,
+    int? weeklyPlanWeekday,
+    DailyNotificationTime? weeklyPlanTime,
+    bool? quietHoursEnabled,
+    DailyNotificationTime? quietStart,
+    DailyNotificationTime? quietEnd,
   }) =>
       NotificationSettings(
         mealsEnabled: mealsEnabled ?? this.mealsEnabled,
@@ -88,6 +164,21 @@ class NotificationSettings {
         laundryReminderEnabled:
             laundryReminderEnabled ?? this.laundryReminderEnabled,
         laundryTime: laundryTime ?? this.laundryTime,
+        laundryWeekdays: laundryWeekdays ?? this.laundryWeekdays,
+        prepNightEnabled: prepNightEnabled ?? this.prepNightEnabled,
+        prepNightTime: prepNightTime ?? this.prepNightTime,
+        foodCoachEveningEnabled:
+            foodCoachEveningEnabled ?? this.foodCoachEveningEnabled,
+        foodCoachTime: foodCoachTime ?? this.foodCoachTime,
+        outfitMorningEnabled: outfitMorningEnabled ?? this.outfitMorningEnabled,
+        outfitTime: outfitTime ?? this.outfitTime,
+        weeklyPlanReminderEnabled:
+            weeklyPlanReminderEnabled ?? this.weeklyPlanReminderEnabled,
+        weeklyPlanWeekday: weeklyPlanWeekday ?? this.weeklyPlanWeekday,
+        weeklyPlanTime: weeklyPlanTime ?? this.weeklyPlanTime,
+        quietHoursEnabled: quietHoursEnabled ?? this.quietHoursEnabled,
+        quietStart: quietStart ?? this.quietStart,
+        quietEnd: quietEnd ?? this.quietEnd,
       );
 
   Map<String, dynamic> toJson() => {
@@ -100,35 +191,94 @@ class NotificationSettings {
         'cookingTimerEnabled': cookingTimerEnabled,
         'laundryReminderEnabled': laundryReminderEnabled,
         'laundryTime': laundryTime.toJson(),
+        'laundryWeekdays': laundryWeekdays,
+        'prepNightEnabled': prepNightEnabled,
+        'prepNightTime': prepNightTime.toJson(),
+        'foodCoachEveningEnabled': foodCoachEveningEnabled,
+        'foodCoachTime': foodCoachTime.toJson(),
+        'outfitMorningEnabled': outfitMorningEnabled,
+        'outfitTime': outfitTime.toJson(),
+        'weeklyPlanReminderEnabled': weeklyPlanReminderEnabled,
+        'weeklyPlanWeekday': weeklyPlanWeekday,
+        'weeklyPlanTime': weeklyPlanTime.toJson(),
+        'quietHoursEnabled': quietHoursEnabled,
+        'quietStart': quietStart.toJson(),
+        'quietEnd': quietEnd.toJson(),
       };
 
-  factory NotificationSettings.fromJson(Map<String, dynamic> json) =>
-      NotificationSettings(
-        mealsEnabled: json['mealsEnabled'] as bool? ?? true,
-        breakfastTime: DailyNotificationTime.fromJson(
-          json['breakfastTime'] as Map<String, dynamic>?,
-          fallback: const DailyNotificationTime(7, 30),
-        ),
-        lunchTime: DailyNotificationTime.fromJson(
-          json['lunchTime'] as Map<String, dynamic>?,
-          fallback: const DailyNotificationTime(11, 30),
-        ),
-        dinnerTime: DailyNotificationTime.fromJson(
-          json['dinnerTime'] as Map<String, dynamic>?,
-          fallback: const DailyNotificationTime(18, 30),
-        ),
-        expiryAlertsEnabled: json['expiryAlertsEnabled'] as bool? ?? true,
-        expiryAlertTime: DailyNotificationTime.fromJson(
-          json['expiryAlertTime'] as Map<String, dynamic>?,
-          fallback: const DailyNotificationTime(9, 30),
-        ),
-        cookingTimerEnabled: json['cookingTimerEnabled'] as bool? ?? true,
-        laundryReminderEnabled: json['laundryReminderEnabled'] as bool? ?? true,
-        laundryTime: DailyNotificationTime.fromJson(
-          json['laundryTime'] as Map<String, dynamic>?,
-          fallback: const DailyNotificationTime(19, 30),
-        ),
-      );
+  factory NotificationSettings.fromJson(Map<String, dynamic> json) {
+    final rawDays = json['laundryWeekdays'];
+    final parsedDays = rawDays is List
+        ? rawDays
+            .map((e) => (e as num?)?.toInt())
+            .whereType<int>()
+            .where((d) => d >= 1 && d <= 7)
+            .toSet()
+            .toList()
+        : const [1, 2, 3, 4, 5, 6, 7];
+    final wkDay = ((json['weeklyPlanWeekday'] as num?)?.toInt() ?? DateTime.sunday)
+        .clamp(1, 7);
+
+    return NotificationSettings(
+      mealsEnabled: json['mealsEnabled'] as bool? ?? true,
+      breakfastTime: DailyNotificationTime.fromJson(
+        json['breakfastTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(7, 30),
+      ),
+      lunchTime: DailyNotificationTime.fromJson(
+        json['lunchTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(11, 30),
+      ),
+      dinnerTime: DailyNotificationTime.fromJson(
+        json['dinnerTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(18, 30),
+      ),
+      expiryAlertsEnabled: json['expiryAlertsEnabled'] as bool? ?? true,
+      expiryAlertTime: DailyNotificationTime.fromJson(
+        json['expiryAlertTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(9, 30),
+      ),
+      cookingTimerEnabled: json['cookingTimerEnabled'] as bool? ?? true,
+      laundryReminderEnabled: json['laundryReminderEnabled'] as bool? ?? true,
+      laundryTime: DailyNotificationTime.fromJson(
+        json['laundryTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(19, 30),
+      ),
+      laundryWeekdays:
+          parsedDays.isEmpty ? const [1, 2, 3, 4, 5, 6, 7] : (parsedDays..sort()),
+      prepNightEnabled: json['prepNightEnabled'] as bool? ?? true,
+      prepNightTime: DailyNotificationTime.fromJson(
+        json['prepNightTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(20, 30),
+      ),
+      foodCoachEveningEnabled: json['foodCoachEveningEnabled'] as bool? ?? true,
+      foodCoachTime: DailyNotificationTime.fromJson(
+        json['foodCoachTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(20, 0),
+      ),
+      outfitMorningEnabled: json['outfitMorningEnabled'] as bool? ?? true,
+      outfitTime: DailyNotificationTime.fromJson(
+        json['outfitTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(7, 15),
+      ),
+      weeklyPlanReminderEnabled:
+          json['weeklyPlanReminderEnabled'] as bool? ?? true,
+      weeklyPlanWeekday: wkDay,
+      weeklyPlanTime: DailyNotificationTime.fromJson(
+        json['weeklyPlanTime'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(17, 0),
+      ),
+      quietHoursEnabled: json['quietHoursEnabled'] as bool? ?? false,
+      quietStart: DailyNotificationTime.fromJson(
+        json['quietStart'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(22, 30),
+      ),
+      quietEnd: DailyNotificationTime.fromJson(
+        json['quietEnd'] as Map<String, dynamic>?,
+        fallback: const DailyNotificationTime(7, 0),
+      ),
+    );
+  }
 }
 
 class SmartNotificationContext {
@@ -136,35 +286,97 @@ class SmartNotificationContext {
   final List<String> expiringPantryNames;
   final int preparedMealsCount;
   final String? firstPreparedMealName;
+  final int urgentPreparedMealsCount;
+  final String? urgentPreparedMealName;
   final int dirtyGarmentsCount;
   final String? todayBreakfastName;
   final String? todayLunchName;
   final String? todayDinnerName;
+  final List<String> tomorrowPrepHints;
+  final int pendingOutsideMealsCount;
+  final String? firstOutsideMealName;
+  final int? remainingProteinGrams;
+  final int? remainingCalories;
+  final int pendingShoppingCount;
+  final bool hasWeeklyPlanThisWeek;
+  final String? morningWeatherHint;
+  final String? ootdSummary;
+  final int pendingPoultryCount;
 
   const SmartNotificationContext({
     this.expiringPantryCount = 0,
     this.expiringPantryNames = const [],
     this.preparedMealsCount = 0,
     this.firstPreparedMealName,
+    this.urgentPreparedMealsCount = 0,
+    this.urgentPreparedMealName,
     this.dirtyGarmentsCount = 0,
     this.todayBreakfastName,
     this.todayLunchName,
     this.todayDinnerName,
+    this.tomorrowPrepHints = const [],
+    this.pendingOutsideMealsCount = 0,
+    this.firstOutsideMealName,
+    this.remainingProteinGrams,
+    this.remainingCalories,
+    this.pendingShoppingCount = 0,
+    this.hasWeeklyPlanThisWeek = true,
+    this.morningWeatherHint,
+    this.ootdSummary,
+    this.pendingPoultryCount = 0,
   });
 }
 
 /// Motor centralizado de notificaciones locales programadas de MyLifeOS:
-/// comidas diarias, caducidad de despensa/refri, temporizador de cocción y armario.
+/// comidas diarias, caducidad, preparación nocturna, temporizador de cocción,
+/// FoodCoach, Armario, Plan Semanal y acciones rápidas en segundo plano.
 class AppNotificationsService {
   static const int breakfastId = 2001;
   static const int lunchId = 2002;
   static const int dinnerId = 2003;
   static const int expiryId = 2004;
   static const int laundryId = 2005;
+  static const int prepNightId = 2006;
+  static const int foodCoachEveningId = 2007;
+  static const int outfitMorningId = 2008;
+  static const int weeklyPlanId = 2009;
   static const int cookingTimerId = 2010;
+  static const int urgentLeftoverId = 2011;
+  static const int walletActionId = 2012;
+  static const int backupAlertId = 2013;
   static const int testNotificationId = 2099;
 
-  static const _mealsChannel = AndroidNotificationDetails(
+  static AndroidNotificationDetails _mealsChannelDetails({
+    bool hasPreparedMeal = false,
+  }) =>
+      AndroidNotificationDetails(
+        'mylifeos_meals',
+        'Recordatorios de comidas',
+        channelDescription:
+            'Sugerencias diarias para Desayuno, Almuerzo y Cena según tu despensa.',
+        importance: Importance.high,
+        priority: Priority.high,
+        actions: [
+          const AndroidNotificationAction(
+            NotificationActionIds.cookNow,
+            '🍳 Cocinar',
+            showsUserInterface: true,
+          ),
+          if (hasPreparedMeal)
+            const AndroidNotificationAction(
+              NotificationActionIds.servePrepared,
+              '🥡 Servir refri',
+              showsUserInterface: false,
+            ),
+          const AndroidNotificationAction(
+            NotificationActionIds.snooze30m,
+            '⏰ +30 min',
+            showsUserInterface: false,
+          ),
+        ],
+      );
+
+  static const _mealsChannelSimple = AndroidNotificationDetails(
     'mylifeos_meals',
     'Recordatorios de comidas',
     channelDescription:
@@ -173,30 +385,92 @@ class AppNotificationsService {
     priority: Priority.high,
   );
 
-  static const _pantryChannel = AndroidNotificationDetails(
-    'mylifeos_pantry_alerts',
-    'Alertas de despensa y refri',
-    channelDescription:
-        'Avisos de ingredientes por vencer y comidas listas en el refrigerador.',
-    importance: Importance.high,
-    priority: Priority.high,
-  );
+  static AndroidNotificationDetails _pantryChannelDetails() =>
+      const AndroidNotificationDetails(
+        'mylifeos_pantry_alerts',
+        'Alertas de despensa y refri',
+        channelDescription:
+            'Avisos de ingredientes por vencer y comidas listas en el refrigerador.',
+        importance: Importance.high,
+        priority: Priority.high,
+        actions: [
+          AndroidNotificationAction(
+            NotificationActionIds.rescueRecipes,
+            '✨ Recetas rescate',
+            showsUserInterface: true,
+          ),
+          AndroidNotificationAction(
+            NotificationActionIds.snooze4h,
+            '⏰ +4 h',
+            showsUserInterface: false,
+          ),
+        ],
+      );
 
-  static const _timerChannel = AndroidNotificationDetails(
-    'mylifeos_cooking_timer',
-    'Temporizador de cocina',
-    channelDescription: 'Aviso cuando termina el tiempo de una receta activa.',
-    importance: Importance.max,
-    priority: Priority.max,
-  );
+  static AndroidNotificationDetails _timerChannelDetails() =>
+      const AndroidNotificationDetails(
+        'mylifeos_cooking_timer',
+        'Temporizador de cocina',
+        channelDescription: 'Aviso cuando termina el tiempo de una receta activa.',
+        importance: Importance.max,
+        priority: Priority.max,
+        actions: [
+          AndroidNotificationAction(
+            NotificationActionIds.timerFinish,
+            '🍽️ Terminar / Sobras',
+            showsUserInterface: true,
+          ),
+          AndroidNotificationAction(
+            NotificationActionIds.timerPlus5m,
+            '⏱ +5 min',
+            showsUserInterface: false,
+          ),
+        ],
+      );
 
-  static const _wardrobeChannel = AndroidNotificationDetails(
-    'mylifeos_wardrobe',
-    'Recordatorios de Armario',
-    channelDescription: 'Avisos de prendas pendientes de lavado.',
-    importance: Importance.defaultImportance,
-    priority: Priority.defaultPriority,
-  );
+  static AndroidNotificationDetails _wardrobeChannelDetails({
+    bool forLaundry = true,
+  }) =>
+      AndroidNotificationDetails(
+        'mylifeos_wardrobe',
+        'Recordatorios de Armario',
+        channelDescription: 'Avisos de outfit diario y prendas pendientes de lavado.',
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+        actions: forLaundry
+            ? const [
+                AndroidNotificationAction(
+                  NotificationActionIds.laundryDone,
+                  '🧺 Ya lavé todo',
+                  showsUserInterface: false,
+                ),
+                AndroidNotificationAction(
+                  NotificationActionIds.snooze24h,
+                  '📅 Mañana',
+                  showsUserInterface: false,
+                ),
+              ]
+            : const [
+                AndroidNotificationAction(
+                  NotificationActionIds.openArmario,
+                  '👕 Ver Outfit',
+                  showsUserInterface: true,
+                ),
+              ],
+      );
+
+  static AndroidNotificationDetails _coachAndPlanChannelDetails({
+    required List<AndroidNotificationAction> actions,
+  }) =>
+      AndroidNotificationDetails(
+        'mylifeos_coach_plan',
+        'Coach, Plan Semanal y Compras',
+        channelDescription:
+            'Avisos de preparación nocturna, FoodCoach, lista de compras y WalletAI.',
+        importance: Importance.high,
+        priority: Priority.high,
+        actions: actions,
+      );
 
   static bool _tzInitialized = false;
 
@@ -461,7 +735,36 @@ class AppNotificationsService {
     return scheduled;
   }
 
-  /// Sincroniza todas las notificaciones programadas diarias según preferencias y contexto real.
+  /// Calcula la próxima ocurrencia de una hora en cualquiera de los [weekdays] (1=Lun..7=Dom).
+  static tz.TZDateTime nextInstanceOfWeekdays(
+    List<int> weekdays,
+    DailyNotificationTime time, {
+    tz.TZDateTime? now,
+  }) {
+    ensureTimeZonesInitialized();
+    final validDays =
+        weekdays.where((d) => d >= 1 && d <= 7).toSet();
+    if (validDays.isEmpty || validDays.length == 7) {
+      return nextInstanceOfTime(time, now: now);
+    }
+    final refNow = now ?? tz.TZDateTime.now(tz.local);
+    for (var offset = 0; offset <= 7; offset++) {
+      final candidateDay = refNow.add(Duration(days: offset));
+      if (!validDays.contains(candidateDay.weekday)) continue;
+      final candidate = tz.TZDateTime(
+        tz.local,
+        candidateDay.year,
+        candidateDay.month,
+        candidateDay.day,
+        time.hour,
+        time.minute,
+      );
+      if (candidate.isAfter(refNow)) return candidate;
+    }
+    return nextInstanceOfTime(time, now: now);
+  }
+
+  /// Sincroniza todas las notificaciones programadas según preferencias y contexto real.
   Future<void> syncScheduledNotifications({
     required NotificationSettings settings,
     SmartNotificationContext context = const SmartNotificationContext(),
@@ -471,36 +774,44 @@ class AppNotificationsService {
     ensureTimeZonesInitialized();
 
     try {
+      final hasPrepared = context.preparedMealsCount > 0;
+
       // 1. Comidas diarias (Desayuno, Almuerzo, Cena)
       if (settings.mealsEnabled) {
         final b = buildMealCopy(mealSlot: 0, ctx: context);
         await _scheduleDaily(
           id: breakfastId,
-          time: settings.breakfastTime,
+          time: settings.adjustForQuietHours(settings.breakfastTime),
           title: b.title,
           body: b.body,
-          details: const NotificationDetails(android: _mealsChannel),
-          payload: '/cocina?tab=2',
+          details: NotificationDetails(
+            android: _mealsChannelDetails(hasPreparedMeal: false),
+          ),
+          payload: '/cocina?tab=2&meal=0',
         );
 
         final l = buildMealCopy(mealSlot: 1, ctx: context);
         await _scheduleDaily(
           id: lunchId,
-          time: settings.lunchTime,
+          time: settings.adjustForQuietHours(settings.lunchTime),
           title: l.title,
           body: l.body,
-          details: const NotificationDetails(android: _mealsChannel),
-          payload: '/cocina?tab=2',
+          details: NotificationDetails(
+            android: _mealsChannelDetails(hasPreparedMeal: hasPrepared),
+          ),
+          payload: '/cocina?tab=2&meal=1',
         );
 
         final d = buildMealCopy(mealSlot: 2, ctx: context);
         await _scheduleDaily(
           id: dinnerId,
-          time: settings.dinnerTime,
+          time: settings.adjustForQuietHours(settings.dinnerTime),
           title: d.title,
           body: d.body,
-          details: const NotificationDetails(android: _mealsChannel),
-          payload: '/cocina?tab=2',
+          details: NotificationDetails(
+            android: _mealsChannelDetails(hasPreparedMeal: hasPrepared),
+          ),
+          payload: '/cocina?tab=2&meal=2',
         );
       } else {
         await plugin.cancel(breakfastId);
@@ -520,10 +831,10 @@ class AppNotificationsService {
         ];
         await _scheduleDaily(
           id: expiryId,
-          time: settings.expiryAlertTime,
+          time: settings.adjustForQuietHours(settings.expiryAlertTime),
           title: '⚠️ Revisa tu despensa y refri',
           body: '${parts.join(' · ')}. ¡Evita desperdicios hoy!',
-          details: const NotificationDetails(android: _pantryChannel),
+          details: NotificationDetails(android: _pantryChannelDetails()),
           payload: context.expiringPantryCount > 0
               ? '/cocina?tab=0'
               : '/cocina?tab=2',
@@ -532,19 +843,178 @@ class AppNotificationsService {
         await plugin.cancel(expiryId);
       }
 
-      // 3. Recordatorio de Armario (prendas por lavar)
-      if (settings.laundryReminderEnabled && context.dirtyGarmentsCount > 0) {
+      // 2b. Alerta prioritaria de sobras que vencen en <24h (1h antes del almuerzo)
+      if (settings.expiryAlertsEnabled &&
+          context.urgentPreparedMealsCount > 0 &&
+          context.urgentPreparedMealName != null) {
+        final urgentHour = (settings.lunchTime.hour - 1).clamp(9, 13);
+        final urgentTime = settings.adjustForQuietHours(
+          DailyNotificationTime(urgentHour, settings.lunchTime.minute),
+        );
         await _scheduleDaily(
+          id: urgentLeftoverId,
+          time: urgentTime,
+          title: '🥡 Come tus sobras hoy (<24 h)',
+          body:
+              '"${context.urgentPreparedMealName}" vence pronto en tu refri. Toca "Servir refri" cuando lo calientes.',
+          details: NotificationDetails(
+            android: _mealsChannelDetails(hasPreparedMeal: true),
+          ),
+          payload: '/cocina?tab=2',
+        );
+      } else {
+        await plugin.cancel(urgentLeftoverId);
+      }
+
+      // 3. Recordatorio de Armario (prendas por lavar, con soporte de días específicos)
+      if (settings.laundryReminderEnabled && context.dirtyGarmentsCount > 0) {
+        final laundryTime = settings.adjustForQuietHours(settings.laundryTime);
+        final allDays = settings.laundryWeekdays.toSet().length >= 7;
+        await _zonedScheduleSafe(
           id: laundryId,
-          time: settings.laundryTime,
           title: '🧺 Tienes ropa por lavar',
           body:
               '${context.dirtyGarmentsCount} prenda(s) esperando lavado en tu Armario.',
-          details: const NotificationDetails(android: _wardrobeChannel),
+          scheduledDate: nextInstanceOfWeekdays(
+            settings.laundryWeekdays,
+            laundryTime,
+          ),
+          details: NotificationDetails(
+            android: _wardrobeChannelDetails(forLaundry: true),
+          ),
+          matchDateTimeComponents: allDays
+              ? DateTimeComponents.time
+              : DateTimeComponents.dayOfWeekAndTime,
           payload: '/armario',
         );
       } else {
         await plugin.cancel(laundryId);
+      }
+
+      // 4. Preparación nocturna (remojar menestras / descongelar para el Plan de mañana)
+      if (settings.prepNightEnabled && context.tomorrowPrepHints.isNotEmpty) {
+        final hints = context.tomorrowPrepHints.take(2).join(' · ');
+        await _scheduleDaily(
+          id: prepNightId,
+          time: settings.adjustForQuietHours(settings.prepNightTime),
+          title: '🌙 Prep para el menú de mañana',
+          body: '$hints. Dejarlo listo hoy te ahorra tiempo mañana.',
+          details: NotificationDetails(
+            android: _coachAndPlanChannelDetails(
+              actions: const [
+                AndroidNotificationAction(
+                  NotificationActionIds.openWeeklyPlan,
+                  '📅 Ver Plan',
+                  showsUserInterface: true,
+                ),
+                AndroidNotificationAction(
+                  NotificationActionIds.snooze30m,
+                  '⏰ +30 min',
+                  showsUserInterface: false,
+                ),
+              ],
+            ),
+          ),
+          payload: '/cocina?tab=5',
+        );
+      } else {
+        await plugin.cancel(prepNightId);
+      }
+
+      // 5. Cierre nutricional / comidas fuera pendientes (FoodCoach)
+      final hasOutsideMeals = context.pendingOutsideMealsCount > 0;
+      final needsProteinHint = (context.remainingProteinGrams ?? 0) >= 25;
+      if (settings.foodCoachEveningEnabled &&
+          (hasOutsideMeals || needsProteinHint)) {
+        final body = hasOutsideMeals
+            ? 'Tienes ${context.pendingOutsideMealsCount} comida(s) fuera (${context.firstOutsideMealName ?? 'WalletAI'}) por evaluar en FoodCoach.'
+            : 'Te faltan ~${context.remainingProteinGrams}g de proteína hoy${context.remainingCalories != null ? ' (saldo ~${context.remainingCalories} kcal)' : ''}. Registra tu cena en FoodCoach.';
+        await _scheduleDaily(
+          id: foodCoachEveningId,
+          time: settings.adjustForQuietHours(settings.foodCoachTime),
+          title: hasOutsideMeals
+              ? '🍽️ Evalúa tu comida de hoy'
+              : '🥗 Cierre nutricional de hoy',
+          body: body,
+          details: NotificationDetails(
+            android: _coachAndPlanChannelDetails(
+              actions: const [
+                AndroidNotificationAction(
+                  NotificationActionIds.openFoodCoach,
+                  '📊 Evaluar ahora',
+                  showsUserInterface: true,
+                ),
+                AndroidNotificationAction(
+                  NotificationActionIds.snooze30m,
+                  '⏰ +30 min',
+                  showsUserInterface: false,
+                ),
+              ],
+            ),
+          ),
+          payload: '/foodcoach',
+        );
+      } else {
+        await plugin.cancel(foodCoachEveningId);
+      }
+
+      // 6. Outfit matutino + clima (Armario)
+      if (settings.outfitMorningEnabled &&
+          (context.ootdSummary != null || context.morningWeatherHint != null)) {
+        final parts = <String>[
+          if (context.morningWeatherHint != null) context.morningWeatherHint!,
+          if (context.ootdSummary != null) 'Sugerido: ${context.ootdSummary}',
+        ];
+        await _scheduleDaily(
+          id: outfitMorningId,
+          time: settings.adjustForQuietHours(settings.outfitTime),
+          title: '👔 Tu outfit para hoy',
+          body: parts.join(' · '),
+          details: NotificationDetails(
+            android: _wardrobeChannelDetails(forLaundry: false),
+          ),
+          payload: '/armario',
+        );
+      } else {
+        await plugin.cancel(outfitMorningId);
+      }
+
+      // 7. Plan Semanal / Lista de compras (día configurable, por defecto Domingo)
+      if (settings.weeklyPlanReminderEnabled &&
+          (!context.hasWeeklyPlanThisWeek || context.pendingShoppingCount > 0)) {
+        final hasList = context.pendingShoppingCount > 0;
+        final title = hasList
+            ? '🛒 Tienes ${context.pendingShoppingCount} ítem(s) por comprar'
+            : '📅 Arma tu Plan Semanal';
+        final body = hasList
+            ? 'Revisa tu Lista de compras ordenada por pasillos antes de ir al mercado.'
+            : 'Dedica 2 minutos a planear tus comidas de la semana según tu despensa.';
+        await _zonedScheduleSafe(
+          id: weeklyPlanId,
+          title: title,
+          body: body,
+          scheduledDate: nextInstanceOfWeekdays(
+            [settings.weeklyPlanWeekday],
+            settings.adjustForQuietHours(settings.weeklyPlanTime),
+          ),
+          details: NotificationDetails(
+            android: _coachAndPlanChannelDetails(
+              actions: [
+                AndroidNotificationAction(
+                  hasList
+                      ? NotificationActionIds.openShopping
+                      : NotificationActionIds.openWeeklyPlan,
+                  hasList ? '🛒 Ver lista' : '📅 Armar plan',
+                  showsUserInterface: true,
+                ),
+              ],
+            ),
+          ),
+          matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+          payload: hasList ? '/cocina?tab=4' : '/cocina?tab=5',
+        );
+      } else {
+        await plugin.cancel(weeklyPlanId);
       }
     } catch (e) {
       debugPrint('[AppNotificationsService] sync error: $e');
@@ -587,8 +1057,8 @@ class AppNotificationsService {
         body:
             '"$recipeName" ya debería estar listo. Toca para finalizar o guardar sobras.',
         scheduledDate: fireAt,
-        details: const NotificationDetails(android: _timerChannel),
-        payload: '/cocina?tab=2',
+        details: NotificationDetails(android: _timerChannelDetails()),
+        payload: '/cocina?tab=2&action=timer_finish',
       );
     } catch (e) {
       debugPrint('[AppNotificationsService] scheduleCookingTimer error: $e');
@@ -600,6 +1070,81 @@ class AppNotificationsService {
     if (plugin == null) return;
     try {
       await plugin.cancel(cookingTimerId);
+    } catch (_) {}
+  }
+
+  /// Reprograma una notificación pospuesta desde un botón de acción rápida.
+  Future<void> snoozeNotification({
+    required int id,
+    required String title,
+    required String body,
+    required Duration delay,
+    String? payload,
+  }) async {
+    final plugin = _plugin;
+    if (plugin == null) return;
+    ensureTimeZonesInitialized();
+    try {
+      final fireAt = tz.TZDateTime.now(tz.local).add(delay);
+      await _zonedScheduleSafe(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: fireAt,
+        details: const NotificationDetails(android: _mealsChannelSimple),
+        payload: payload,
+      );
+    } catch (e) {
+      debugPrint('[AppNotificationsService] snoozeNotification error: $e');
+    }
+  }
+
+  /// Muestra una notificación inmediata (ej. confirmación de acción en background o evento WalletAI).
+  Future<void> showWalletActionNotification({
+    required String title,
+    required String body,
+    required String payload,
+    String actionLabel = 'Abrir ahora',
+    String actionId = NotificationActionIds.openFoodCoach,
+  }) async {
+    final plugin = _plugin;
+    if (plugin == null) return;
+    try {
+      await plugin.show(
+        walletActionId,
+        title,
+        body,
+        NotificationDetails(
+          android: _coachAndPlanChannelDetails(
+            actions: [
+              AndroidNotificationAction(
+                actionId,
+                actionLabel,
+                showsUserInterface: true,
+              ),
+            ],
+          ),
+        ),
+        payload: payload,
+      );
+    } catch (e) {
+      debugPrint(
+          '[AppNotificationsService] showWalletActionNotification error: $e');
+    }
+  }
+
+  /// Muestra aviso discreto si falló el respaldo automático o hace >7 días que no se respalda.
+  Future<void> showBackupWarningNotification({required String body}) async {
+    final plugin = _plugin;
+    if (plugin == null) return;
+    try {
+      await plugin.show(
+        backupAlertId,
+        '☁️ Revisa tu respaldo de MyLifeOS',
+        body,
+        const NotificationDetails(android: _mealsChannelSimple),
+        payload: '/settings',
+      );
     } catch (_) {}
   }
 
@@ -620,9 +1165,9 @@ class AppNotificationsService {
         id: testNotificationId + 1,
         title: '✅ MyLifeOS activo en segundo plano',
         body:
-            'Si ves esto con la app cerrada, tus recordatorios diarios y temporizadores funcionan correctamente.',
+            'Si ves esto con la app cerrada, tus recordatorios diarios y acciones rápidas funcionan correctamente.',
         scheduledDate: fireAt,
-        details: const NotificationDetails(android: _timerChannel),
+        details: NotificationDetails(android: _timerChannelDetails()),
         payload: '/cocina?tab=2',
       );
       return true;
@@ -643,8 +1188,10 @@ class AppNotificationsService {
       await plugin.show(
         testNotificationId,
         '✅ Notificaciones activas en MyLifeOS',
-        'Recibirás recordatorios de tus comidas, despensa y temporizador de cocina.',
-        const NotificationDetails(android: _mealsChannel),
+        'Recibirás recordatorios con acciones rápidas de comidas, despensa, armario y temporizador.',
+        NotificationDetails(
+          android: _mealsChannelDetails(hasPreparedMeal: true),
+        ),
         payload: '/cocina?tab=2',
       );
       return true;
