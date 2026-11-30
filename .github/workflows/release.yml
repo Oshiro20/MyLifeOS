@@ -58,6 +58,18 @@ jobs:
           keytool -list -keystore apps/mobile/android/app/mylifeos-release.jks \
             -storepass "$(printf '%s' "$STORE_PASSWORD" | tr -d '\r\n')" | grep -E "Alias|SHA256" || true
 
+      # ── Configurar google-services.json para FCM (opcional) ──────────────
+      - name: Setup Firebase google-services.json (optional)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.MYLIFEOS_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > apps/mobile/android/app/google-services.json
+            echo "google-services.json configurado para FCM."
+          else
+            echo "Sin MYLIFEOS_GOOGLE_SERVICES_JSON_BASE64: compilando sin FCM (WorkManager 2h activo)."
+          fi
+
       # ── Preparar defines de entorno (.env temporal de compilación) ───────
       - name: Prepare Dart Defines
         env:
@@ -109,3 +121,53 @@ jobs:
             apps/mobile/build/app/outputs/flutter-apk/MyLifeOS-${{ steps.version.outputs.VERSION }}.apk
           draft: false
           prerelease: false
+
+      # ── Aviso push instantáneo vía FCM HTTP v1 (opcional) ────────────────
+      - name: Send FCM Update Push (optional)
+        env:
+          FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          if [ -z "$FCM_SERVICE_ACCOUNT_JSON" ]; then
+            echo "Sin FCM_SERVICE_ACCOUNT_JSON: omitiendo push instantáneo."
+            exit 0
+          fi
+          pip install -q google-auth requests
+          python3 - <<'PY'
+          import json, os, requests
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import Request
+
+          info = json.loads(os.environ["FCM_SERVICE_ACCOUNT_JSON"])
+          project_id = info["project_id"]
+          creds = service_account.Credentials.from_service_account_info(
+              info,
+              scopes=["https://www.googleapis.com/auth/firebase.messaging"],
+          )
+          creds.refresh(Request())
+          version = os.environ["VERSION"]
+          url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+          payload = {
+              "message": {
+                  "topic": "releases_mylifeos",
+                  "android": {"priority": "high"},
+                  "data": {
+                      "type": "app_update",
+                      "app": "mylifeos",
+                      "version": version,
+                      "body": f"MyLifeOS {version} ya está lista para descargar e instalar.",
+                  },
+              }
+          }
+          resp = requests.post(
+              url,
+              headers={
+                  "Authorization": f"Bearer {creds.token}",
+                  "Content-Type": "application/json",
+              },
+              json=payload,
+              timeout=20,
+          )
+          print("FCM status:", resp.status_code, resp.text)
+          resp.raise_for_status()
+          PY

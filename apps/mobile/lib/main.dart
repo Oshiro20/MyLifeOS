@@ -19,6 +19,7 @@ import 'package:domain/domain.dart';
 import 'screens/home_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/onboarding_screen.dart';
+import 'services/fcm_update_service.dart';
 
 final _notifications = FlutterLocalNotificationsPlugin();
 final _appNotifications = AppNotificationsService(_notifications);
@@ -29,6 +30,8 @@ NotificationResponse? _pendingColdStartNotifResponse;
 
 const String _bgNotifTaskName = 'com.mylifeos.background.notifications';
 const String _bgNotifUniqueId = 'mylifeos_bg_notifications_id';
+const String _bgUpdatesTaskName = 'com.mylifeos.background.updates';
+const String _bgUpdatesUniqueId = 'mylifeos_bg_updates_id';
 const String _preparedMealsPrefsKey = 'cocina_prepared_meals_v1';
 const String _activeCookingSessionPrefsKey = 'cocina_active_cooking_session_v1';
 const String _pendingOutsideMealsPrefsKey = 'wallet_pending_outside_meals_v1';
@@ -411,6 +414,26 @@ void _myLifeOSBackgroundDispatcher() {
       }
     }
 
+    if (task == _bgUpdatesTaskName) {
+      try {
+        final bgPlugin = FlutterLocalNotificationsPlugin();
+        await bgPlugin.initialize(
+          const InitializationSettings(
+            android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          ),
+        );
+        await MyLifeOSUpdateNotifier(bgPlugin)
+            .checkForUpdates(rethrowOnNetworkError: true);
+        await WalletUpdateNotifier(bgPlugin)
+            .checkForUpdates(rethrowOnNetworkError: true);
+        return Future.value(true);
+      } catch (e) {
+        developer.log('Background updates check retry: $e',
+            name: 'MyLifeOS.Updates');
+        return Future.value(false);
+      }
+    }
+
     if (task != _bgNotifTaskName) return Future.value(true);
 
     AppDatabase? bgDb;
@@ -616,6 +639,16 @@ Future<void> main() async {
           constraints: Constraints(networkType: NetworkType.notRequired),
           existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
         );
+        // Tarea dedicada de actualizaciones cada 2h con internet obligatorio y reintento exponencial
+        await Workmanager().registerPeriodicTask(
+          _bgUpdatesUniqueId,
+          _bgUpdatesTaskName,
+          frequency: const Duration(hours: 2),
+          constraints: Constraints(networkType: NetworkType.connected),
+          backoffPolicy: BackoffPolicy.exponential,
+          backoffPolicyDelay: const Duration(minutes: 15),
+          existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+        );
         if (await AutoBackupService.isEnabled()) {
           final dest = await AutoBackupService.getDestination();
           await Workmanager().registerPeriodicTask(
@@ -639,6 +672,10 @@ Future<void> main() async {
       WalletUpdateNotifier(_notifications).checkForUpdates();
       // Verificar actualizaciones de MyLifeOS en background
       MyLifeOSUpdateNotifier(_notifications).checkForUpdates();
+      // Activar avisos instantáneos vía FCM (silencioso si aún falta google-services.json)
+      unawaited(
+        FcmUpdateService.initialize(onNavigate: (route) => _router.go(route)),
+      );
 
       runApp(
         ProviderScope(
@@ -776,6 +813,12 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
 
     // 2. Acciones rápidas que abren una pantalla o flujo directo
     switch (actionId) {
+      case 'open_update_mylifeos':
+        _router.go('/home');
+        return;
+      case 'open_update_walletai':
+        _router.go('/finanzas');
+        return;
       case NotificationActionIds.rescueRecipes:
         _onSelectCocinaTab?.call(0);
         _onDispatchUiAction?.call(NotificationActionIds.rescueRecipes);

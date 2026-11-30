@@ -44,3 +44,4 @@ pubspec.lock
 *.keystore
 **/android/key.properties
 **/android/app/key.properties
+**/google-services.json
