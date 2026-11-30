@@ -9,9 +9,7 @@ import 'antojos_tab.dart';
 import 'shopping_tab.dart';
 import 'weekly_plan_screen.dart';
 import '../providers/cocina_providers.dart';
-import '../providers/cooking_session_provider.dart';
 import '../providers/prepared_meals_provider.dart';
-import 'widgets/cooking_session_banner.dart';
 
 class CocinaScreen extends ConsumerStatefulWidget {
   const CocinaScreen({super.key});
@@ -27,9 +25,15 @@ class _CocinaScreenState extends ConsumerState<CocinaScreen>
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 6, vsync: this);
+    final initialTab = ref.read(cocinaTabProvider).clamp(0, 5);
+    _tab = TabController(length: 6, initialIndex: initialTab, vsync: this);
     _tab.addListener(() {
-      if (mounted) setState(() {});
+      if (mounted) {
+        if (!_tab.indexIsChanging && ref.read(cocinaTabProvider) != _tab.index) {
+          ref.read(cocinaTabProvider.notifier).setTab(_tab.index);
+        }
+        setState(() {});
+      }
     });
   }
 
@@ -222,29 +226,16 @@ class _CocinaScreenState extends ConsumerState<CocinaScreen>
           tabs: _buildTabs(ref),
         ),
       ),
-      body: Consumer(
-        builder: (context, ref, _) {
-          final cookingSession = ref.watch(cookingSessionProvider);
-          return Column(
-            children: [
-              if (cookingSession != null)
-                CookingSessionBanner(session: cookingSession),
-              Expanded(
-                child: TabBarView(
-                  controller: _tab,
-                  children: [
-                    const InventoryTab(),
-                    const RecipesTab(),
-                    const SuggestionsTab(),
-                    const AntojosTab(),
-                    const ShoppingTab(),
-                    const WeeklyPlanScreen(),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
+      body: TabBarView(
+        controller: _tab,
+        children: const [
+          InventoryTab(),
+          RecipesTab(),
+          SuggestionsTab(),
+          AntojosTab(),
+          ShoppingTab(),
+          WeeklyPlanScreen(),
+        ],
       ),
       floatingActionButton: showFabs
           ? Column(

@@ -4,7 +4,6 @@ import 'package:domain/domain.dart';
 
 import '../providers/cocina_providers.dart';
 import '../providers/what_can_i_cook_provider.dart';
-import '../providers/cooking_session_provider.dart';
 import 'widgets/prepared_meals_card.dart';
 import 'widgets/quick_meal_suggestions_card.dart';
 import 'widgets/recipe_cook_helper.dart';
@@ -593,43 +592,40 @@ class _SuggestionsTabState extends ConsumerState<SuggestionsTab> {
     List<RecipeSuggestion> menuRecipes,
   ) async {
     if (menuRecipes.isEmpty) return;
-    final allDeducted = <String>[];
-    for (final s in menuRecipes) {
-      final res = await notifier.cookSuggestion(s);
-      if (res.success) {
-        allDeducted.addAll(res.deducted);
-      }
-    }
-    if (!context.mounted) return;
-    if (allDeducted.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content:
-              Text('⚠️ No tienes ingredientes coincidentes en tu despensa.'),
-          backgroundColor: Colors.orange,
-        ),
-      );
+    if (menuRecipes.length == 1) {
+      await _cookAISuggestion(context, ref, notifier, menuRecipes.first);
       return;
     }
+
+    // Combinar los ingredientes y tiempos de los platos del menú en una receta
+    // compuesta para pasar por el flujo seguro unificado (confirmación editable,
+    // sustitutos IA, sesión de cocción con temporizador y botón Deshacer).
     final first = menuRecipes.first.recipe;
-    ref.read(cookingSessionProvider.notifier).startSession(
-          recipeName: menuRecipes.length == 1
-              ? first.name
-              : '${first.name} (+${menuRecipes.length - 1})',
-          recipeId: first.id,
-          originalServings: first.servings > 0 ? first.servings : 1,
-          scaledServings: first.servings > 0 ? first.servings : 1,
-          estimatedDurationMinutes: menuRecipes.fold<int>(
-              0, (sum, r) => sum + r.recipe.durationMinutes),
-        );
-    ref.read(inventoryProvider.notifier).load();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            '🍳 ¡Cocinando menú (${menuRecipes.length} platos)! Descontados: ${allDeducted.length} ítems'),
-        backgroundColor: const Color(0xFFFF9800),
-        duration: const Duration(milliseconds: 1800),
-      ),
+    final combinedIngredients = <RecipeIngredient>[
+      for (final s in menuRecipes) ...s.recipe.ingredients,
+    ];
+    final combinedInstructions = <String>[
+      for (final s in menuRecipes) ...[
+        '— ${s.recipe.name} —',
+        ...s.recipe.instructions,
+      ],
+    ];
+    final totalMinutes = menuRecipes.fold<int>(
+      0,
+      (sum, s) => sum + s.recipe.durationMinutes,
+    );
+    final compositeRecipe = first.copyWith(
+      name: '${first.name} (+${menuRecipes.length - 1})',
+      durationMinutes: totalMinutes > 0 ? totalMinutes : first.durationMinutes,
+      ingredients: combinedIngredients,
+      instructions: combinedInstructions,
+    );
+
+    await confirmAndCookRecipe(
+      context: context,
+      recipe: compositeRecipe,
+      scaledServings: first.servings > 0 ? first.servings : 1,
+      popSheetOnSuccess: false,
     );
   }
 
@@ -1165,7 +1161,8 @@ class _CompleteMenuCard extends StatelessWidget {
                     final goal = recipes.first.recipe.goal;
                     return Text(
                       '${recipes.length} platos · $totalMin min${totalKcal > 0 ? ' · ~$totalKcal kcal' : ''} · ${goal.emoji}',
-                      style: const TextStyle(color: Colors.white54, fontSize: 11),
+                      style:
+                          const TextStyle(color: Colors.white54, fontSize: 11),
                     );
                   },
                 ),
@@ -1367,5 +1364,3 @@ class _CompleteMenuCard extends StatelessWidget {
 }
 
 // ── Cooking Session Banner ───────────────────────────────────────────────────
-
-

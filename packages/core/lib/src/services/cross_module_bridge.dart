@@ -155,3 +155,37 @@ final recentCookedNamesProvider = FutureProvider<List<String>>((ref) async {
     return const [];
   }
 });
+
+/// Acción UI pendiente disparada desde una notificación (o arranque en frío)
+/// para ejecutar flujos directos sin acoplar `apps/mobile` con widgets internos.
+class PendingUiAction {
+  final String actionId;
+  final String? payload;
+  final DateTime createdAt;
+
+  const PendingUiAction({
+    required this.actionId,
+    this.payload,
+    required this.createdAt,
+  });
+}
+
+class PendingUiActionNotifier extends Notifier<PendingUiAction?> {
+  @override
+  PendingUiAction? build() => null;
+
+  void dispatch(String actionId, {String? payload}) {
+    state = PendingUiAction(
+      actionId: actionId,
+      payload: payload,
+      createdAt: DateTime.now(),
+    );
+  }
+
+  void clear() => state = null;
+}
+
+final pendingUiActionProvider =
+    NotifierProvider<PendingUiActionNotifier, PendingUiAction?>(
+  PendingUiActionNotifier.new,
+);

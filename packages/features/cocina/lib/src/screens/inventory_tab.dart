@@ -9,7 +9,10 @@ import 'package:core/core.dart';
 import '../providers/cocina_providers.dart';
 import '../providers/prepared_meals_provider.dart';
 import '../providers/user_food_preferences_provider.dart';
+import 'recipes_tab.dart';
 import 'widgets/poultry_breakdown_sheet.dart';
+import 'widgets/recipe_cook_helper.dart';
+import 'widgets/recipe_detail_sheet.dart';
 
 class InventoryTab extends ConsumerStatefulWidget {
   const InventoryTab({super.key});
@@ -128,32 +131,160 @@ class _InventoryTabState extends ConsumerState<InventoryTab> with AppFeedback {
 
   Future<void> _showRescueIdeasDialog(
     BuildContext context,
-    List<InventoryIngredient> rescueItems,
-    List<InventoryIngredient> allItems,
-  ) async {
-    final goal = ref.read(recipesProvider).activeGoal;
-    final priorityNames = rescueItems
-        .map((i) =>
-            '${i.name} (${i.quantity} ${i.unit}${i.preparation.isNotEmpty ? ', ${i.preparation}' : ''})')
-        .toList();
-    final allNames = allItems.map((i) => i.name).toList();
-
-    final goToSuggestions = await showDialog<bool>(
+    List<InventoryIngredient> focusItems,
+    List<InventoryIngredient> allItems, {
+    String title = 'Recetas con tu Despensa',
+    String? focusNote,
+  }) async {
+    final goToSuggestions = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
       useRootNavigator: true,
-      builder: (dialogCtx) => _RescueIdeasDialog(
-        rescueLabels: rescueItems.map((i) => i.name).toList(),
-        loadIdeas: () => ref.read(geminiProvider).suggestRescueRecipesGemini(
-              priorityIngredients: priorityNames,
-              allPantryNames: allNames,
-              goalLabel: '${goal.emoji} ${goal.label}',
-            ),
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _PantryRecipesSheet(
+        title: title,
+        focusItems: focusItems,
+        allPantry: allItems,
+        focusNote: focusNote,
       ),
     );
 
     if (goToSuggestions == true && mounted) {
       ref.read(cocinaTabProvider.notifier).setTab(2);
     }
+  }
+
+  Future<void> _pickIngredientsAndSuggest(
+    BuildContext context,
+    List<InventoryIngredient> rawPantry,
+  ) async {
+    if (rawPantry.isEmpty) return;
+    final selectedIds = <String>{};
+    final chosen = await showModalBottomSheet<List<InventoryIngredient>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final theme = Theme.of(ctx);
+          final onSurface = theme.colorScheme.onSurface;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: onSurface.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      '🍳 ¿Con qué ingredientes quieres cocinar?',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Elige 1 o más ingredientes (o continúa sin marcar para usar toda tu despensa).',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: onSurface.withValues(alpha: 0.62),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final item in rawPantry)
+                              FilterChip(
+                                label: Text(
+                                  '${item.name}${item.isExpiringSoon ? ' ⚡' : ''}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                selected: selectedIds.contains(item.id),
+                                selectedColor: const Color(0xFF00C896)
+                                    .withValues(alpha: 0.22),
+                                checkmarkColor: const Color(0xFF00C896),
+                                onSelected: (sel) => setSheetState(() {
+                                  if (sel) {
+                                    selectedIds.add(item.id);
+                                  } else {
+                                    selectedIds.remove(item.id);
+                                  }
+                                }),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final picked = selectedIds.isEmpty
+                              ? rawPantry.take(8).toList()
+                              : rawPantry
+                                  .where((i) => selectedIds.contains(i.id))
+                                  .toList();
+                          Navigator.of(ctx).pop(picked);
+                        },
+                        icon: const Icon(Icons.auto_awesome, size: 18),
+                        label: Text(
+                          selectedIds.isEmpty
+                              ? 'Sugerir con toda mi despensa'
+                              : 'Sugerir recetas con ${selectedIds.length} ingrediente(s)',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF00C896),
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (chosen == null || !context.mounted) return;
+    await _showRescueIdeasDialog(
+      context,
+      chosen,
+      rawPantry,
+      title: selectedIds.isEmpty
+          ? 'Recetas con tu Despensa'
+          : 'Recetas con ingredientes elegidos',
+      focusNote: selectedIds.isEmpty
+          ? 'Aprovecha lo que ya hay en despensa minimizando compras'
+          : 'El usuario eligió específicamente estos ingredientes de su despensa',
+    );
   }
 
   @override
@@ -178,6 +309,29 @@ class _InventoryTabState extends ConsumerState<InventoryTab> with AppFeedback {
             i.subCategory != 'Porción guardada' &&
             i.subCategory != 'Extra listo')
         .toList();
+
+    final pendingAction = ref.watch(pendingUiActionProvider);
+    if (pendingAction?.actionId == 'rescue_recipes' && rawPantry.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(pendingUiActionProvider.notifier).clear();
+        final urgent = rawPantry
+            .where((i) =>
+                i.isExpiringSoon ||
+                i.isExpired ||
+                i.preparation.toLowerCase().contains('cocido') ||
+                i.preparation.toLowerCase().contains('listo'))
+            .toList();
+        _showRescueIdeasDialog(
+          context,
+          urgent.isNotEmpty ? urgent : rawPantry.take(6).toList(),
+          rawPantry,
+          title: urgent.isNotEmpty
+              ? 'Rescate de Despensa'
+              : 'Recetas con tu Despensa',
+        );
+      });
+    }
 
     // Filter ingredients by search query
     final filteredIngredients = _searchQuery.isEmpty
@@ -389,7 +543,8 @@ class _InventoryTabState extends ConsumerState<InventoryTab> with AppFeedback {
                         .cleanupMisclassifiedAndNoiseItems();
                     if (!context.mounted) return;
                     final parts = <String>[
-                      if (res.removedCount > 0) '${res.removedCount} quitado(s)',
+                      if (res.removedCount > 0)
+                        '${res.removedCount} quitado(s)',
                       if (res.expandedCount > 0)
                         '${res.expandedCount} multipack(s) separados',
                       if (res.recategorizedCount > 0)
@@ -494,23 +649,54 @@ class _InventoryTabState extends ConsumerState<InventoryTab> with AppFeedback {
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
-                    onPressed: () =>
-                        _showRescueIdeasDialog(context, rescueItems, rawPantry),
+                    onPressed: () => _showRescueIdeasDialog(
+                      context,
+                      rescueItems,
+                      rawPantry,
+                      title: 'Rescate de Despensa (por vencer / listos)',
+                      focusNote:
+                          'Prioriza aprovechar los ingredientes por vencer o listos hoy sin desperdicio',
+                    ),
                     icon: const Icon(Icons.auto_awesome,
-                        size: 16, color: Color(0xFF00C896)),
+                        size: 16, color: Color(0xFFFFB300)),
                     label: Text(
-                      '✨ ${rescueItems.length} por vencer / listos: ¿Qué preparo hoy?',
+                      '⚡ ${rescueItems.length} por vencer / listos: ¿Qué preparo hoy?',
                       style: const TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF00C896),
+                        color: Color(0xFFFFB300),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(
                           color:
-                              const Color(0xFF00C896).withValues(alpha: 0.4)),
+                              const Color(0xFFFFB300).withValues(alpha: 0.5)),
                       padding: const EdgeInsets.symmetric(vertical: 6),
+                    ),
+                  ),
+                ),
+              ],
+              if (rawPantry.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () =>
+                        _pickIngredientsAndSuggest(context, rawPantry),
+                    icon: const Icon(Icons.restaurant_menu,
+                        size: 16, color: Color(0xFF00C896)),
+                    label: const Text(
+                      '🍳 ¿Qué cocino con mi despensa? (elegir ingredientes)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF00C896),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor:
+                          const Color(0xFF00C896).withValues(alpha: 0.12),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
                     ),
                   ),
                 ),
@@ -719,44 +905,44 @@ class _InventoryTabState extends ConsumerState<InventoryTab> with AppFeedback {
             ingredient: i,
             gramsPerUnit: gramsPerUnit,
             onEdit: () => _showEditDialog(context, ref, i),
-          onConsumeInFoodCoach: () async {
-            final nextQty = i.quantity - 1;
-            if (nextQty <= 0.01) {
-              await ref.read(inventoryProvider.notifier).delete(i.id);
-            } else {
-              await ref
-                  .read(inventoryProvider.notifier)
-                  .update(i.copyWith(quantity: nextQty));
-            }
-            ref.read(pendingMealEvaluationProvider.notifier).queue(
-                  recipeName: i.name,
-                  ingredients: ['${i.name} (1 ${i.unit})'],
-                  servings: 1.0,
-                  recipeContext:
-                      'Consumido directo desde Despensa (${i.primaryCategory})',
-                );
-            if (context.mounted) {
-              context.go('/foodcoach');
-            }
-          },
-          onQuickLevel: (factor) async {
-            if (factor <= 0) {
-              await ref.read(inventoryProvider.notifier).delete(i.id);
-              if (context.mounted) {
-                showSuccess(context, '"${i.name}" marcado como agotado.');
+            onConsumeInFoodCoach: () async {
+              final nextQty = i.quantity - 1;
+              if (nextQty <= 0.01) {
+                await ref.read(inventoryProvider.notifier).delete(i.id);
+              } else {
+                await ref
+                    .read(inventoryProvider.notifier)
+                    .update(i.copyWith(quantity: nextQty));
               }
-              return;
-            }
-            final newQty =
-                double.parse((i.quantity * factor).toStringAsFixed(2));
-            await ref.read(inventoryProvider.notifier).update(
-                  i.copyWith(
-                    quantity: newQty <= 0 ? 0.1 : newQty,
-                    preparation: 'abierto / en uso',
-                  ),
-                );
-          },
-          onDelete: () => _confirmDelete(context, ref, i.id, i.name));
+              ref.read(pendingMealEvaluationProvider.notifier).queue(
+                    recipeName: i.name,
+                    ingredients: ['${i.name} (1 ${i.unit})'],
+                    servings: 1.0,
+                    recipeContext:
+                        'Consumido directo desde Despensa (${i.primaryCategory})',
+                  );
+              if (context.mounted) {
+                context.go('/foodcoach');
+              }
+            },
+            onQuickLevel: (factor) async {
+              if (factor <= 0) {
+                await ref.read(inventoryProvider.notifier).delete(i.id);
+                if (context.mounted) {
+                  showSuccess(context, '"${i.name}" marcado como agotado.');
+                }
+                return;
+              }
+              final newQty =
+                  double.parse((i.quantity * factor).toStringAsFixed(2));
+              await ref.read(inventoryProvider.notifier).update(
+                    i.copyWith(
+                      quantity: newQty <= 0 ? 0.1 : newQty,
+                      preparation: 'abierto / en uso',
+                    ),
+                  );
+            },
+            onDelete: () => _confirmDelete(context, ref, i.id, i.name));
       }));
     }
 
@@ -2665,180 +2851,598 @@ class _WalletGroceryImportBanner extends StatelessWidget {
   }
 }
 
-/// Diálogo autocontenido de ideas de rescate con Gemini: gestiona su propia carga,
-/// reintento y cierre sin hacer pops desfasados sobre el Navigator de la pestaña.
-class _RescueIdeasDialog extends StatefulWidget {
-  final List<String> rescueLabels;
-  final Future<String?> Function() loadIdeas;
+/// Hoja interactiva de sugerencias desde Despensa:
+/// muestra coincidencias locales instantáneas (0s) + recetas estructuradas de Gemini,
+/// con botones reales para Ver detalle, Guardar en Recetas y Cocinar ahora.
+class _PantryRecipesSheet extends ConsumerStatefulWidget {
+  final String title;
+  final List<InventoryIngredient> focusItems;
+  final List<InventoryIngredient> allPantry;
+  final String? focusNote;
 
-  const _RescueIdeasDialog({
-    required this.rescueLabels,
-    required this.loadIdeas,
+  const _PantryRecipesSheet({
+    required this.title,
+    required this.focusItems,
+    required this.allPantry,
+    this.focusNote,
   });
 
   @override
-  State<_RescueIdeasDialog> createState() => _RescueIdeasDialogState();
+  ConsumerState<_PantryRecipesSheet> createState() =>
+      _PantryRecipesSheetState();
 }
 
-class _RescueIdeasDialogState extends State<_RescueIdeasDialog> {
-  bool _loading = true;
-  String? _reply;
-  String? _error;
+class _PantryRecipesSheetState extends ConsumerState<_PantryRecipesSheet> {
+  bool _loadingAi = true;
+  bool _loadingLocal = true;
+  List<Recipe> _aiRecipes = const [];
+  List<Recipe> _localRecipes = const [];
+  String? _aiError;
+  final Set<String> _savedIds = {};
 
   @override
   void initState() {
     super.initState();
-    _fetch();
+    _loadLocalMatches();
+    _fetchAiRecipes();
   }
 
-  Future<void> _fetch() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadLocalMatches() async {
     try {
-      final res = await widget.loadIdeas();
+      final userRecipes = ref.read(recipesProvider).recipes;
+      List<Recipe> dbRecipes = const [];
+      try {
+        dbRecipes = await LocalRecipeDatabaseService()
+            .loadRecipes()
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      final combined = <Recipe>[...userRecipes];
+      final seenNames = userRecipes.map((r) => r.name.toLowerCase()).toSet();
+      for (final r in dbRecipes) {
+        if (seenNames.add(r.name.toLowerCase())) {
+          combined.add(r);
+        }
+      }
+
+      final focusNorms = widget.focusItems
+          .map((i) => IngredientMatcher.normalizeText(i.name))
+          .where((n) => n.isNotEmpty)
+          .toList();
+      final equivalences = ref.read(ingredientEquivalencesProvider);
+      final learnedAliases = ref.read(learnedIngredientAliasesProvider);
+
+      final scored = <({Recipe recipe, int focusHits, double ratio})>[];
+      for (final recipe in combined) {
+        final checks = IngredientMatcher.evaluateRecipe(
+          recipeIngredients: recipe.ingredients,
+          inventory: widget.allPantry,
+          customGramsPerUnit: equivalences,
+          learnedAliases: learnedAliases,
+        );
+        if (checks.isEmpty) continue;
+        final available = checks
+            .where((c) => c.availability == IngredientAvailability.available)
+            .length;
+        final ratio = available / checks.length;
+        var focusHits = 0;
+        for (final fn in focusNorms) {
+          final hit = checks.any((c) {
+            final reqNorm =
+                IngredientMatcher.normalizeText(c.requirement.ingredientName);
+            final matchNorm = c.pantryMatch != null
+                ? IngredientMatcher.normalizeText(c.pantryMatch!.name)
+                : '';
+            return reqNorm.contains(fn) ||
+                fn.contains(reqNorm) ||
+                (matchNorm.isNotEmpty &&
+                    (matchNorm.contains(fn) || fn.contains(matchNorm)));
+          });
+          if (hit) focusHits++;
+        }
+        if (focusHits > 0 || ratio >= 0.5) {
+          scored.add((recipe: recipe, focusHits: focusHits, ratio: ratio));
+        }
+      }
+
+      scored.sort((a, b) {
+        final byFocus = b.focusHits.compareTo(a.focusHits);
+        if (byFocus != 0) return byFocus;
+        return b.ratio.compareTo(a.ratio);
+      });
+
       if (!mounted) return;
       setState(() {
-        _reply = (res != null && res.trim().isNotEmpty) ? res.trim() : null;
-        _loading = false;
+        _localRecipes = scored.take(4).map((e) => e.recipe).toList();
+        _loadingLocal = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingLocal = false);
+    }
+  }
+
+  Future<void> _fetchAiRecipes() async {
+    setState(() {
+      _loadingAi = true;
+      _aiError = null;
+    });
+    try {
+      final goal = ref.read(recipesProvider).activeGoal;
+      final priorityNames = widget.focusItems
+          .map((i) =>
+              '${i.name} (${formatIngredientQty(i.quantity)} ${i.unit}${i.preparation.isNotEmpty ? ', ${i.preparation}' : ''})')
+          .toList();
+      final allNames = widget.allPantry.map((i) => i.name).toList();
+      final generated =
+          await ref.read(geminiProvider).suggestRescueRecipesStructuredGemini(
+                priorityIngredients: priorityNames,
+                allPantryNames: allNames,
+                goal: goal,
+                focusNote: widget.focusNote,
+              );
+      if (!mounted) return;
+      setState(() {
+        _aiRecipes = generated;
+        _loadingAi = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
-        _loading = false;
+        _aiError = e.toString();
+        _loadingAi = false;
       });
     }
+  }
+
+  Future<void> _saveRecipe(Recipe recipe) async {
+    await RecipesTab.saveRecipeWithDuplicateCheckDialog(context, ref, recipe);
+    if (!mounted) return;
+    final exists = ref.read(recipesProvider).recipes.any(
+          (r) =>
+              r.id == recipe.id ||
+              r.name.toLowerCase() == recipe.name.toLowerCase(),
+        );
+    if (exists) {
+      setState(() => _savedIds.add(recipe.id));
+    }
+  }
+
+  Future<void> _cookRecipe(Recipe recipe) async {
+    final cooked = await confirmAndCookRecipe(
+      context: context,
+      recipe: recipe,
+      scaledServings: recipe.servings > 0 ? recipe.servings : 1,
+    );
+    if (cooked && mounted) {
+      Navigator.of(context).pop(false);
+    }
+  }
+
+  void _openDetail(Recipe recipe) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => RecipeDetailSheet(recipe: recipe),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final onSurface = theme.colorScheme.onSurface;
-    return AlertDialog(
-      title: const Row(
+    final savedRecipes = ref.watch(recipesProvider).recipes;
+    final savedNames = savedRecipes.map((r) => r.name.toLowerCase()).toSet();
+    final equivalences = ref.watch(ingredientEquivalencesProvider);
+    final learnedAliases = ref.watch(learnedIngredientAliasesProvider);
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.82,
+      minChildSize: 0.55,
+      maxChildSize: 0.95,
+      builder: (ctx, scrollCtrl) => Column(
         children: [
-          Icon(Icons.auto_awesome, color: Color(0xFF00C896), size: 20),
-          SizedBox(width: 8),
+          const SizedBox(height: 10),
+          Container(
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: onSurface.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+            child: Row(
+              children: [
+                const Icon(Icons.auto_awesome,
+                    color: Color(0xFF00C896), size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, size: 20),
+                  onPressed: () => Navigator.of(context).pop(false),
+                ),
+              ],
+            ),
+          ),
+          if (widget.focusItems.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final item in widget.focusItems.take(8))
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color:
+                              const Color(0xFFFFB300).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          item.name,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFFFFB300),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           Expanded(
-            child: Text(
-              'Ideas de rescate con Gemini',
-              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
+            child: ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              children: [
+                // ── Sección IA (estructurada) ───────────────────────────────
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '✨ Sugerencias Chef IA (guardar o cocinar)',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF00C896),
+                        ),
+                      ),
+                    ),
+                    if (!_loadingAi)
+                      TextButton.icon(
+                        onPressed: _fetchAiRecipes,
+                        icon: const Icon(Icons.refresh, size: 14),
+                        label: const Text('Otras',
+                            style: TextStyle(fontSize: 11.5)),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                if (_loadingAi)
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: onSurface.withValues(alpha: 0.04),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Color(0xFF00C896),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Generando recetas con cantidades reales de tu despensa...',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: onSurface.withValues(alpha: 0.78),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (_aiRecipes.isNotEmpty)
+                  for (final recipe in _aiRecipes)
+                    _buildRecipeCard(
+                      recipe: recipe,
+                      isSaved: _savedIds.contains(recipe.id) ||
+                          savedNames.contains(recipe.name.toLowerCase()),
+                      equivalences: equivalences,
+                      learnedAliases: learnedAliases,
+                      badgeLabel: '✨ IA',
+                    )
+                else
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.orange.withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.cloud_off,
+                            size: 18, color: Colors.orange),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _aiError != null
+                                ? 'Chef IA sin conexión ahora; puedes usar tus recetas compatibles abajo.'
+                                : 'No llegaron ideas IA. Prueba reintentar o usa las opciones locales abajo.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: onSurface.withValues(alpha: 0.78),
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _fetchAiRecipes,
+                          child: const Text('Reintentar',
+                              style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // ── Sección Recetario local / guardado (0s, offline) ───────
+                const SizedBox(height: 16),
+                const Text(
+                  '📚 Compatibles ahora en tu recetario (0s)',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFFF9800),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (_loadingLocal)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFFFF9800),
+                      ),
+                    ),
+                  )
+                else if (_localRecipes.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'No encontramos coincidencias exactas en el recetario local para estos ingredientes.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: onSurface.withValues(alpha: 0.6),
+                      ),
+                    ),
+                  )
+                else
+                  for (final recipe in _localRecipes)
+                    _buildRecipeCard(
+                      recipe: recipe,
+                      isSaved: _savedIds.contains(recipe.id) ||
+                          savedNames.contains(recipe.name.toLowerCase()),
+                      equivalences: equivalences,
+                      learnedAliases: learnedAliases,
+                      badgeLabel: '📚 Local',
+                    ),
+
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  icon: const Icon(Icons.lightbulb_outline,
+                      size: 16, color: Color(0xFF00C896)),
+                  label: const Text(
+                    'Abrir Creador de Menú en Sugeridas',
+                    style: TextStyle(color: Color(0xFF00C896)),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
-      content: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.55,
-          minWidth: 280,
-        ),
-        child: SingleChildScrollView(
+    );
+  }
+
+  Widget _buildRecipeCard({
+    required Recipe recipe,
+    required bool isSaved,
+    required Map<String, double> equivalences,
+    required Map<String, String> learnedAliases,
+    required String badgeLabel,
+  }) {
+    final theme = Theme.of(context);
+    final onSurface = theme.colorScheme.onSurface;
+    final checks = IngredientMatcher.evaluateRecipe(
+      recipeIngredients: recipe.ingredients,
+      inventory: widget.allPantry,
+      customGramsPerUnit: equivalences,
+      learnedAliases: learnedAliases,
+    );
+    final availCount = checks
+        .where((c) => c.availability == IngredientAvailability.available)
+        .length;
+    final pct =
+        checks.isEmpty ? 100 : ((availCount / checks.length) * 100).round();
+    final pctColor = pct >= 75
+        ? const Color(0xFF00C896)
+        : (pct >= 45 ? Colors.amber : Colors.orangeAccent);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: onSurface.withValues(alpha: 0.08)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _openDetail(recipe),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
+              Row(
                 children: [
-                  for (final label in widget.rescueLabels.take(6))
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFB300).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        label,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFFFFB300),
-                          fontWeight: FontWeight.w600,
-                        ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: pctColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '$pct% listo',
+                      style: TextStyle(
+                        color: pctColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    badgeLabel,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: onSurface.withValues(alpha: 0.58),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '⏱ ${recipe.durationMinutes} min${recipe.caloriasAproximadas != null ? ' · ~${recipe.caloriasAproximadas} kcal' : ''}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: onSurface.withValues(alpha: 0.6),
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 14),
-              if (_loading)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 20),
-                  child: Row(
-                    children: [
-                      const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Color(0xFF00C896),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          'Buscando 2 recetas express (5-15 min) con estos productos...',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: onSurface.withValues(alpha: 0.8),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              else if (_error != null)
+              const SizedBox(height: 6),
+              Text(
+                recipe.name,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (recipe.description.isNotEmpty) ...[
+                const SizedBox(height: 3),
                 Text(
-                  'No se pudo consultar Gemini en este momento.\nDetalle: $_error',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Colors.redAccent,
-                    height: 1.4,
-                  ),
-                )
-              else if (_reply != null)
-                Text(
-                  _reply!,
+                  recipe.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.45,
-                    color: onSurface,
-                  ),
-                )
-              else
-                Text(
-                  'No hubo respuesta de Gemini (verifica tu conexión a internet) o prueba armando tu menú en "Sugeridas".',
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.4,
-                    color: onSurface.withValues(alpha: 0.75),
+                    fontSize: 12,
+                    color: onSurface.withValues(alpha: 0.68),
                   ),
                 ),
+              ],
+              if (recipe.ingredients.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Ingredientes ($availCount/${recipe.ingredients.length} en despensa): ${recipe.ingredients.take(5).map((i) => i.ingredientName).join(', ')}${recipe.ingredients.length > 5 ? '...' : ''}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: onSurface.withValues(alpha: 0.58),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _openDetail(recipe),
+                    icon: const Icon(Icons.visibility_outlined, size: 15),
+                    label: const Text('Ver', style: TextStyle(fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: isSaved ? null : () => _saveRecipe(recipe),
+                    icon: Icon(
+                      isSaved
+                          ? Icons.check_circle
+                          : Icons.bookmark_add_outlined,
+                      size: 15,
+                      color: const Color(0xFF00C896),
+                    ),
+                    label: Text(
+                      isSaved ? 'Guardada' : 'Guardar',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF00C896),
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(
+                        color: const Color(0xFF00C896).withValues(alpha: 0.5),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                    ),
+                  ),
+                  const Spacer(),
+                  FilledButton.icon(
+                    onPressed: () => _cookRecipe(recipe),
+                    icon: const Icon(Icons.local_fire_department_rounded,
+                        size: 16),
+                    label:
+                        const Text('Cocinar', style: TextStyle(fontSize: 12)),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFFF9800),
+                      foregroundColor: Colors.black,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
       ),
-      actions: [
-        if (!_loading && (_error != null || _reply == null))
-          TextButton.icon(
-            onPressed: _fetch,
-            icon: const Icon(Icons.refresh, size: 16),
-            label: const Text('Reintentar'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text(
-            'Ir a Sugeridas',
-            style: TextStyle(color: Color(0xFF00C896)),
-          ),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cerrar'),
-        ),
-      ],
     );
   }
 }

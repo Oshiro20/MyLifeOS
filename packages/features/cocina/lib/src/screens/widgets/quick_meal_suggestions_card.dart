@@ -32,11 +32,22 @@ class _QuickMealSuggestionsCardState
     extends ConsumerState<QuickMealSuggestionsCard> {
   static const _useCase = QuickMealSuggestionsUseCase();
   late QuickMealPeriod _period;
+  List<Recipe> _localFallbackRecipes = const [];
 
   @override
   void initState() {
     super.initState();
     _period = QuickMealPeriod.forHour(DateTime.now().hour);
+    _loadLocalFallback();
+  }
+
+  Future<void> _loadLocalFallback() async {
+    try {
+      final loaded = await LocalRecipeDatabaseService().loadRecipes();
+      if (mounted && loaded.isNotEmpty) {
+        setState(() => _localFallbackRecipes = loaded);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -52,16 +63,30 @@ class _QuickMealSuggestionsCardState
     final dailyBudget = ref.watch(dailyMacroBudgetProvider).asData?.value;
 
     final activeGoal = recipesState.activeGoal;
+    final limit = widget.compact ? 3 : 4;
+    final periodUserCount = recipesState.recipes
+        .where((r) => QuickMealSuggestionsUseCase.matchesMealPeriod(r, _period))
+        .length;
+    final effectiveRecipes = periodUserCount >= limit || _localFallbackRecipes.isEmpty
+        ? recipesState.recipes
+        : <Recipe>[
+            ...recipesState.recipes,
+            ..._localFallbackRecipes.where(
+              (lr) => !recipesState.recipes
+                  .any((ur) => ur.name.toLowerCase() == lr.name.toLowerCase()),
+            ),
+          ];
+
     final recommendations = _useCase(
       period: _period,
-      recipes: recipesState.recipes,
+      recipes: effectiveRecipes,
       inventory: invState.ingredients,
       activeGoal: activeGoal,
       remainingMacros: dailyBudget,
       recentlyCookedNames: recentCooked.toSet(),
       customGramsPerUnit: equivalences,
       learnedAliases: learnedAliases,
-      limit: widget.compact ? 3 : 4,
+      limit: limit,
     );
 
     // Buscar si ya hay un plato asignado en el Plan Semanal para hoy + periodo

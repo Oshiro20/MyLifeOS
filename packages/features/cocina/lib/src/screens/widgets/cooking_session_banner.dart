@@ -43,6 +43,14 @@ class _CookingSessionBannerState extends ConsumerState<CookingSessionBanner> {
   @override
   Widget build(BuildContext context) {
     final session = widget.session;
+    final pendingAction = ref.watch(pendingUiActionProvider);
+    if (pendingAction?.actionId == 'timer_finish') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(pendingUiActionProvider.notifier).clear();
+        _openFinishSheet(context, session);
+      });
+    }
     final elapsedMinutes = DateTime.now().difference(session.startedAt).inMinutes;
     final estimatedMinutes = session.estimatedDurationMinutes;
 
@@ -109,6 +117,32 @@ class _CookingSessionBannerState extends ConsumerState<CookingSessionBanner> {
               ],
             ),
           ),
+          TextButton(
+            onPressed: () {
+              ref.read(cookingSessionProvider.notifier).extendTimerMinutes(5);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('⏱ +5 min añadidos al temporizador'),
+                  duration: Duration(milliseconds: 1400),
+                ),
+              );
+            },
+            style: TextButton.styleFrom(
+              backgroundColor: Colors.white.withValues(alpha: 0.3),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              '+5m',
+              style: TextStyle(
+                color: Colors.black,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
           TextButton.icon(
             onPressed: () => showAddCookingExtraSheet(context, ref),
             icon: const Icon(Icons.add, size: 15, color: Colors.black),

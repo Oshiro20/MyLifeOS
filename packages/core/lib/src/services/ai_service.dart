@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
+import 'package:domain/domain.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 import 'connectivity_service.dart';
 import 'offline_cache_service.dart';
 import 'wallet_cloud_service.dart';
@@ -516,6 +518,140 @@ Sugiere sustituciones concretas y cortas (1 línea por ingrediente, priorizando 
 
     return _executePrompt(prompt: prompt, expectJson: false)
         .timeout(const Duration(seconds: 25));
+  }
+
+  /// Propone 2-3 recetas estructuradas listas para guardar en Recetas o cocinar
+  /// directamente (con ingredientes y cantidades compatibles con la despensa).
+  Future<List<Recipe>> suggestRescueRecipesStructuredGemini({
+    required List<String> priorityIngredients,
+    required List<String> allPantryNames,
+    required NutritionGoal goal,
+    String? focusNote,
+  }) async {
+    if (priorityIngredients.isEmpty && allPantryNames.isEmpty) return const [];
+    final priorityBlock = priorityIngredients.isNotEmpty
+        ? priorityIngredients.map((p) => '- $p').join('\n')
+        : allPantryNames.take(10).map((p) => '- $p').join('\n');
+    final prompt = '''
+Eres un chef peruano práctico. Meta nutricional del usuario: ${goal.emoji} ${goal.label}.
+${focusNote != null && focusNote.isNotEmpty ? 'Enfoque solicitado: $focusNote\n' : ''}Ingredientes PRIORITARIOS que debes usar obligatoriamente:
+$priorityBlock
+
+Otros ingredientes disponibles en despensa:
+${allPantryNames.take(40).join(', ')}
+
+Propón 3 recetas prácticas (5-25 min) usando principalmente los ingredientes PRIORITARIOS y lo disponible en despensa.
+Devuelve EXCLUSIVAMENTE un array JSON válido (sin texto adicional) con esta estructura:
+[
+  {
+    "name": "Nombre claro de la receta",
+    "description": "Por qué aprovecha bien los ingredientes prioritarios (1 frase)",
+    "durationMinutes": 15,
+    "servings": 2,
+    "tipoComida": "seco",
+    "caloriasAproximadas": 420,
+    "ingredients": [
+      {"name": "Nombre del ingrediente (igual al de despensa si aplica)", "quantity": 2, "unit": "unidades"}
+    ],
+    "instructions": [
+      "Paso 1 claro y directo",
+      "Paso 2 claro y directo"
+    ],
+    "tags": ["rescate", "rapido"]
+  }
+]
+Valores válidos para tipoComida: desayuno, entrada, sopa, seco, postre, bebida, snack, jugo.
+''';
+
+    final raw = await _executePrompt(prompt: prompt, expectJson: true)
+        .timeout(const Duration(seconds: 28));
+    if (raw == null || raw.trim().isEmpty) return const [];
+
+    final list = AiJsonParser.decodeList(raw);
+    if (list == null || list.isEmpty) return const [];
+
+    const uuid = Uuid();
+    final now = DateTime.now();
+    final recipes = <Recipe>[];
+
+    for (final entry in list) {
+      if (entry is! Map) continue;
+      final map = Map<String, dynamic>.from(entry);
+      final name = map['name']?.toString().trim() ?? '';
+      if (name.isEmpty) continue;
+      final recipeId = 'rescue_${uuid.v4()}';
+      final rawIngs = map['ingredients'];
+      final ingredients = <RecipeIngredient>[];
+      if (rawIngs is List) {
+        var idx = 0;
+        for (final item in rawIngs) {
+          if (item is! Map) continue;
+          final iMap = Map<String, dynamic>.from(item);
+          final iName = (iMap['name'] ?? iMap['ingredientName'] ?? '')
+              .toString()
+              .trim();
+          if (iName.isEmpty) continue;
+          final qty = (iMap['quantity'] as num?)?.toDouble() ??
+              double.tryParse(iMap['quantity']?.toString() ?? '') ??
+              1.0;
+          final unit = (iMap['unit']?.toString().trim().isNotEmpty == true)
+              ? iMap['unit'].toString().trim()
+              : 'unidades';
+          ingredients.add(RecipeIngredient(
+            id: '${recipeId}_ing_$idx',
+            recipeId: recipeId,
+            ingredientName: iName,
+            quantity: qty > 0 ? qty : 1.0,
+            unit: unit,
+          ));
+          idx++;
+        }
+      }
+      final rawSteps = map['instructions'];
+      final instructions = rawSteps is List
+          ? rawSteps
+              .map((s) => s.toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList()
+          : const <String>[];
+      final rawTags = map['tags'];
+      final tags = rawTags is List
+          ? rawTags
+              .map((t) => t.toString().trim())
+              .where((t) => t.isNotEmpty)
+              .toList()
+          : const <String>['despensa'];
+
+      MealType? tipo;
+      final rawTipo = map['tipoComida']?.toString().trim().toLowerCase();
+      if (rawTipo != null && rawTipo.isNotEmpty) {
+        for (final mt in MealType.values) {
+          if (mt.name == rawTipo) {
+            tipo = mt;
+            break;
+          }
+        }
+      }
+
+      recipes.add(Recipe(
+        id: recipeId,
+        name: name,
+        description: map['description']?.toString().trim() ?? '',
+        durationMinutes:
+            ((map['durationMinutes'] as num?)?.toInt() ?? 15).clamp(5, 180),
+        servings: ((map['servings'] as num?)?.toInt() ?? 2).clamp(1, 12),
+        instructions: instructions,
+        ingredients: ingredients,
+        tags: tags,
+        goal: goal,
+        createdAt: now,
+        caloriasAproximadas: (map['caloriasAproximadas'] as num?)?.toInt(),
+        tipoComida: tipo ?? MealType.seco,
+        fuenteLabel: 'Despensa IA',
+      ));
+    }
+
+    return recipes;
   }
 
   /// Propone 2 recetas express de rescate usando ingredientes por vencer o listos/cocidos.

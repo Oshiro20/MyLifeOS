@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:core/core.dart';
 import 'package:cocina/cocina.dart';
-import 'package:cocina/src/providers/cooking_session_provider.dart';
 import 'package:cocina/src/screens/inventory_tab.dart';
 import 'package:cocina/src/screens/shopping_tab.dart';
 import 'package:cocina/src/screens/widgets/recipe_cook_helper.dart';
@@ -27,6 +26,38 @@ class _FakeGeminiRescueService extends GeminiService {
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     return '1. Tacu tacu express (10 min)\nUsa tu Menestra lentejas baby.';
+  }
+
+  @override
+  Future<List<Recipe>> suggestRescueRecipesStructuredGemini({
+    required List<String> priorityIngredients,
+    required List<String> allPantryNames,
+    required NutritionGoal goal,
+    String? focusNote,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    return [
+      Recipe(
+        id: 'rescue_tacu_1',
+        name: 'Tacu tacu express',
+        description: 'Aprovecha tu Menestra lentejas baby en 10 min.',
+        durationMinutes: 10,
+        servings: 2,
+        ingredients: const [
+          RecipeIngredient(
+            id: 'ri_1',
+            recipeId: 'rescue_tacu_1',
+            ingredientName: 'Menestra lentejas baby',
+            quantity: 1,
+            unit: 'unidades',
+          ),
+        ],
+        instructions: const ['Mezclar con arroz y dorar en sartén.'],
+        goal: goal,
+        createdAt: DateTime(2026, 11, 30),
+        tipoComida: MealType.seco,
+      ),
+    ];
   }
 }
 
@@ -423,7 +454,7 @@ void main() {
     });
 
     testWidgets(
-        'InventoryTab botón "¿Qué preparo hoy?" abre ideas con Gemini dentro de StatefulShellRoute sin pantalla negra',
+        'InventoryTab botón "¿Qué preparo hoy?" abre recetas estructuradas con Guardar y Cocinar sin pantalla negra',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
       const menestra = InventoryIngredient(
@@ -470,15 +501,44 @@ void main() {
       expect(rescueBtn, findsOneWidget);
       await tester.tap(rescueBtn);
       await tester.pump();
-      expect(find.text('Ideas de rescate con Gemini'), findsOneWidget);
+      expect(find.textContaining('Rescate de Despensa'), findsOneWidget);
 
       await tester.pumpAndSettle();
       expect(find.textContaining('Tacu tacu express'), findsOneWidget);
+      expect(find.text('Guardar'), findsAtLeastNWidgets(1));
+      expect(find.text('Cocinar'), findsAtLeastNWidgets(1));
 
-      await tester.tap(find.text('Cerrar'));
+      await tester.tap(find.byIcon(Icons.close).first);
       await tester.pumpAndSettle();
-      expect(find.text('Ideas de rescate con Gemini'), findsNothing);
+      expect(find.textContaining('Rescate de Despensa'), findsNothing);
       expect(find.textContaining('¿Qué preparo hoy?'), findsOneWidget);
+    });
+
+    test('CookingSession persiste en SharedPreferences y extiende temporizador +5 min', () async {
+      SharedPreferences.setMockInitialValues({});
+      final container1 = ProviderContainer();
+      final notifier1 = container1.read(cookingSessionProvider.notifier);
+      notifier1.startSession(
+        recipeName: 'Lentejas con arroz',
+        recipeId: 'rec_1',
+        originalServings: 2,
+        scaledServings: 2,
+        estimatedDurationMinutes: 25,
+      );
+      notifier1.extendTimerMinutes(5);
+      expect(container1.read(cookingSessionProvider)?.estimatedDurationMinutes, 30);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      container1.dispose();
+
+      // Nuevo contenedor (simula reinicio de app) debe restaurar la sesión activa
+      final container2 = ProviderContainer();
+      addTearDown(container2.dispose);
+      container2.read(cookingSessionProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final restored = container2.read(cookingSessionProvider);
+      expect(restored, isNotNull);
+      expect(restored!.recipeName, 'Lentejas con arroz');
+      expect(restored.estimatedDurationMinutes, 30);
     });
 
     test('classifyShoppingAisle clasifica pasillos de supermercado con respaldo de IngredientDetector', () {

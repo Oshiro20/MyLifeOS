@@ -105,6 +105,8 @@ class RecipesTab extends ConsumerStatefulWidget {
 class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
   MealType? _selectedCategory;
   NutritionGoal? _selectedGoal;
+  bool _onlyReadyFromPantry = false;
+  bool _sortByPantry = false;
   String _searchQuery = '';
   bool _autoCategorizing = false;
   final TextEditingController _searchCtrl = TextEditingController();
@@ -372,6 +374,30 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
               ],
             ),
           ),
+          // Filtro rápido por disponibilidad en Despensa
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              children: [
+                _CategoryChip(
+                  label: '🥦 Ordenar por despensa',
+                  isSelected: _sortByPantry,
+                  onTap: () => setState(() => _sortByPantry = !_sortByPantry),
+                ),
+                const SizedBox(width: 6),
+                _CategoryChip(
+                  label: '✅ Listas (≥70% despensa)',
+                  isSelected: _onlyReadyFromPantry,
+                  onTap: () => setState(() {
+                    _onlyReadyFromPantry = !_onlyReadyFromPantry;
+                    if (_onlyReadyFromPantry) _sortByPantry = true;
+                  }),
+                ),
+              ],
+            ),
+          ),
           // Explore local recipes button
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
@@ -447,7 +473,52 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
   }
 
   Widget _buildFilteredList(RecipesState state, List<Recipe> sortedRecipes) {
-    var filtered = sortedRecipes;
+    final rawPantry = ref
+        .watch(inventoryProvider)
+        .ingredients
+        .where((i) =>
+            i.subCategory != 'Porción guardada' &&
+            i.subCategory != 'Extra listo')
+        .toList();
+    final equivalences = ref.watch(ingredientEquivalencesProvider);
+    final learnedAliases = ref.watch(learnedIngredientAliasesProvider);
+
+    final pantryStats = <String, ({int pct, List<String> rescued})>{};
+    if (rawPantry.isNotEmpty) {
+      for (final r in sortedRecipes) {
+        final checks = IngredientMatcher.evaluateRecipe(
+          recipeIngredients: r.ingredients,
+          inventory: rawPantry,
+          customGramsPerUnit: equivalences,
+          learnedAliases: learnedAliases,
+        );
+        final avail = checks
+            .where((c) => c.availability == IngredientAvailability.available)
+            .length;
+        final partial = checks
+            .where((c) => c.availability == IngredientAvailability.insufficient)
+            .length;
+        final pct = checks.isEmpty
+            ? 100
+            : (((avail + partial * 0.5) / checks.length) * 100)
+                .round()
+                .clamp(0, 100);
+        final rescued = <String>[];
+        for (final c in checks) {
+          final m = c.pantryMatch;
+          if (m != null &&
+              (m.isExpiringSoon ||
+                  m.preparation.toLowerCase().contains('cocido') ||
+                  m.preparation.toLowerCase().contains('listo')) &&
+              !rescued.contains(m.name)) {
+            rescued.add(m.name);
+          }
+        }
+        pantryStats[r.id] = (pct: pct, rescued: rescued);
+      }
+    }
+
+    var filtered = List<Recipe>.from(sortedRecipes);
 
     // Filter by category
     if (_selectedCategory != null) {
@@ -460,6 +531,13 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
       filtered = filtered.where((r) => r.goal == _selectedGoal).toList();
     }
 
+    // Filter by pantry readiness
+    if (_onlyReadyFromPantry && rawPantry.isNotEmpty) {
+      filtered = filtered
+          .where((r) => (pantryStats[r.id]?.pct ?? 0) >= 70)
+          .toList();
+    }
+
     // Filter by search query
     if (_searchQuery.isNotEmpty) {
       filtered = filtered
@@ -468,6 +546,19 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
               r.description.toLowerCase().contains(_searchQuery) ||
               r.tags.any((t) => t.toLowerCase().contains(_searchQuery)))
           .toList();
+    }
+
+    if (_sortByPantry && rawPantry.isNotEmpty) {
+      filtered.sort((a, b) {
+        final sa = pantryStats[a.id];
+        final sb = pantryStats[b.id];
+        final byPct = (sb?.pct ?? 0).compareTo(sa?.pct ?? 0);
+        if (byPct != 0) return byPct;
+        final byRescued =
+            (sb?.rescued.length ?? 0).compareTo(sa?.rescued.length ?? 0);
+        if (byRescued != 0) return byRescued;
+        return a.name.compareTo(b.name);
+      });
     }
 
     if (filtered.isEmpty) {
@@ -485,7 +576,8 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
             Text(
               _searchQuery.isNotEmpty ||
                       _selectedCategory != null ||
-                      _selectedGoal != null
+                      _selectedGoal != null ||
+                      _onlyReadyFromPantry
                   ? 'No se encontraron recetas con estos filtros'
                   : 'Sin recetas guardadas',
               style: TextStyle(
@@ -505,8 +597,12 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
       itemCount: filtered.length,
       itemBuilder: (ctx, i) {
         final recipe = filtered[i];
+        final pStat = pantryStats[recipe.id];
         return _RecipeTile(
           recipe: recipe,
+          pantryPercent: pStat?.pct,
+          rescuedName:
+              (pStat != null && pStat.rescued.isNotEmpty) ? pStat.rescued.first : null,
           onFavorite: () {
             ref.read(recipesProvider.notifier).toggleFavorite(recipe.id);
             final label = recipe.isFavorite ? 'quitado de' : 'añadido a';
@@ -571,12 +667,16 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
 
 class _RecipeTile extends StatelessWidget {
   final Recipe recipe;
+  final int? pantryPercent;
+  final String? rescuedName;
   final VoidCallback onFavorite;
   final VoidCallback onDelete;
   final VoidCallback onTap;
 
   const _RecipeTile({
     required this.recipe,
+    this.pantryPercent,
+    this.rescuedName,
     required this.onFavorite,
     required this.onDelete,
     required this.onTap,
@@ -644,6 +744,41 @@ class _RecipeTile extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (pantryPercent != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: (pantryPercent! >= 70
+                                ? const Color(0xFF00C896)
+                                : (pantryPercent! >= 40
+                                    ? Colors.amber
+                                    : Colors.orangeAccent))
+                            .withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '🥦 $pantryPercent%',
+                        style: TextStyle(
+                          color: pantryPercent! >= 70
+                              ? const Color(0xFF00C896)
+                              : (pantryPercent! >= 40
+                                  ? Colors.amber
+                                  : Colors.orangeAccent),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  if (rescuedName != null)
+                    Text(
+                      '⚡ $rescuedName',
+                      style: const TextStyle(
+                        color: Color(0xFFFFB300),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 2),

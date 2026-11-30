@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:core/core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const String _activeCookingSessionPrefsKey = 'cocina_active_cooking_session_v1';
 
 /// Ingrediente extra añadido durante una sesión de cocina en curso.
 class CookedExtraItem {
@@ -21,6 +25,21 @@ class CookedExtraItem {
         name: name,
         quantity: quantity ?? this.quantity,
         unit: unit,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'pantryId': pantryId,
+        'name': name,
+        'quantity': quantity,
+        'unit': unit,
+      };
+
+  factory CookedExtraItem.fromJson(Map<String, dynamic> json) =>
+      CookedExtraItem(
+        pantryId: json['pantryId']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        quantity: (json['quantity'] as num?)?.toDouble() ?? 0.0,
+        unit: json['unit']?.toString() ?? 'unidades',
       );
 }
 
@@ -81,18 +100,105 @@ class CookingSession {
             estimatedDurationMinutes ?? this.estimatedDurationMinutes,
         extras: extras ?? this.extras,
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'recipeName': recipeName,
+        if (recipeId != null) 'recipeId': recipeId,
+        'startedAt': startedAt.toIso8601String(),
+        'originalServings': originalServings,
+        'scaledServings': scaledServings,
+        if (estimatedDurationMinutes != null)
+          'estimatedDurationMinutes': estimatedDurationMinutes,
+        'extras': extras.map((e) => e.toJson()).toList(),
+      };
+
+  factory CookingSession.fromJson(Map<String, dynamic> json) => CookingSession(
+        id: json['id']?.toString() ??
+            DateTime.now().millisecondsSinceEpoch.toString(),
+        recipeName: json['recipeName']?.toString() ?? 'Receta en curso',
+        recipeId: json['recipeId']?.toString(),
+        startedAt: DateTime.tryParse(json['startedAt']?.toString() ?? '') ??
+            DateTime.now(),
+        originalServings: (json['originalServings'] as num?)?.toInt() ?? 1,
+        scaledServings: (json['scaledServings'] as num?)?.toInt() ?? 1,
+        estimatedDurationMinutes:
+            (json['estimatedDurationMinutes'] as num?)?.toInt(),
+        extras: (json['extras'] as List?)
+                ?.whereType<Map>()
+                .map((e) =>
+                    CookedExtraItem.fromJson(Map<String, dynamic>.from(e)))
+                .toList() ??
+            const [],
+      );
 }
 
 class CookingSessionNotifier extends Notifier<CookingSession?> {
   Timer? _autoEndTimer;
+  bool _restored = false;
+  Future<void> _persistChain = Future.value();
 
   @override
   CookingSession? build() {
-    // Auto-cleanup when provider is disposed
     ref.onDispose(() {
       _autoEndTimer?.cancel();
     });
+    if (!_restored) {
+      _restored = true;
+      Future.microtask(_restorePersistedSession);
+    }
     return null;
+  }
+
+  Future<void> _restorePersistedSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_activeCookingSessionPrefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final session =
+          CookingSession.fromJson(Map<String, dynamic>.from(decoded));
+      if (session.isTooOld) {
+        await prefs.remove(_activeCookingSessionPrefsKey);
+        return;
+      }
+      if (state == null) {
+        state = session;
+        _armAutoEndTimer(session);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persist(CookingSession? session) {
+    _persistChain = _persistChain.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (session == null) {
+          await prefs.remove(_activeCookingSessionPrefsKey);
+        } else {
+          await prefs.setString(
+            _activeCookingSessionPrefsKey,
+            jsonEncode(session.toJson()),
+          );
+        }
+      } catch (_) {}
+    });
+    return _persistChain;
+  }
+
+  void _armAutoEndTimer(CookingSession session) {
+    _autoEndTimer?.cancel();
+    final autoEndMinutes = session.estimatedDurationMinutes != null
+        ? (session.estimatedDurationMinutes! + 30).clamp(30, 120)
+        : 120;
+    final endsAt = session.startedAt.add(Duration(minutes: autoEndMinutes));
+    final remaining = endsAt.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      endSession();
+      return;
+    }
+    _autoEndTimer = Timer(remaining, endSession);
   }
 
   void startSession({
@@ -104,7 +210,7 @@ class CookingSessionNotifier extends Notifier<CookingSession?> {
   }) {
     _autoEndTimer?.cancel();
 
-    state = CookingSession(
+    final next = CookingSession(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       recipeName: recipeName,
       recipeId: recipeId,
@@ -113,15 +219,9 @@ class CookingSessionNotifier extends Notifier<CookingSession?> {
       scaledServings: scaledServings,
       estimatedDurationMinutes: estimatedDurationMinutes,
     );
-
-    // Auto-end after estimated time + 30min buffer, or 2 hours max
-    final autoEndMinutes = estimatedDurationMinutes != null
-        ? (estimatedDurationMinutes + 30).clamp(30, 120)
-        : 120;
-
-    _autoEndTimer = Timer(Duration(minutes: autoEndMinutes), () {
-      endSession();
-    });
+    state = next;
+    _armAutoEndTimer(next);
+    unawaited(_persist(next));
 
     if (estimatedDurationMinutes != null &&
         estimatedDurationMinutes > 0 &&
@@ -135,9 +235,34 @@ class CookingSessionNotifier extends Notifier<CookingSession?> {
     }
   }
 
+  /// Extiende el tiempo estimado de la sesión activa (ej. botón "+5 min").
+  void extendTimerMinutes(int extraMinutes) {
+    final current = state;
+    if (current == null || extraMinutes <= 0) return;
+    final elapsed = DateTime.now().difference(current.startedAt).inMinutes;
+    final base = current.estimatedDurationMinutes ?? elapsed;
+    final nextDuration = (base > elapsed ? base : elapsed) + extraMinutes;
+    final updated = current.copyWith(estimatedDurationMinutes: nextDuration);
+    state = updated;
+    _armAutoEndTimer(updated);
+    unawaited(_persist(updated));
+
+    if (ref.read(notificationSettingsProvider).cookingTimerEnabled) {
+      final remaining = (nextDuration - elapsed).clamp(1, 240);
+      unawaited(
+        ref.read(appNotificationsServiceProvider).scheduleCookingTimer(
+              recipeName: updated.recipeName,
+              minutes: remaining,
+            ),
+      );
+    }
+  }
+
   void updateScaledServings(int servings) {
     if (state != null) {
-      state = state!.copyWith(scaledServings: servings);
+      final updated = state!.copyWith(scaledServings: servings);
+      state = updated;
+      unawaited(_persist(updated));
     }
   }
 
@@ -150,8 +275,8 @@ class CookingSessionNotifier extends Notifier<CookingSession?> {
     final current = state;
     if (current == null || quantity <= 0) return;
     final list = List<CookedExtraItem>.from(current.extras);
-    final idx = list.indexWhere((e) =>
-        e.name.toLowerCase() == name.toLowerCase() && e.unit == unit);
+    final idx = list.indexWhere(
+        (e) => e.name.toLowerCase() == name.toLowerCase() && e.unit == unit);
     if (idx != -1) {
       list[idx] = list[idx].copyWith(quantity: list[idx].quantity + quantity);
     } else {
@@ -162,13 +287,16 @@ class CookingSessionNotifier extends Notifier<CookingSession?> {
         unit: unit,
       ));
     }
-    state = current.copyWith(extras: list);
+    final updated = current.copyWith(extras: list);
+    state = updated;
+    unawaited(_persist(updated));
   }
 
   void endSession() {
     _autoEndTimer?.cancel();
     _autoEndTimer = null;
     state = null;
+    unawaited(_persist(null));
     unawaited(ref.read(appNotificationsServiceProvider).cancelCookingTimer());
   }
 
