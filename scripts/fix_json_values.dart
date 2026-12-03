@@ -1,7 +1,7 @@
 import 'dart:io';
 
 void main() {
-  final recetasDir = Directory('Recetas');
+  final recetasDir = Directory('scripts/sources/recetas');
   var totalFixed = 0;
 
   for (final regionDir in recetasDir.listSync().whereType<Directory>()) {

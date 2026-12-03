@@ -1,7 +1,10 @@
 # Flutter/Dart
 .dart_tool/
+**/.dart_tool/
 .flutter-plugins
+**/.flutter-plugins
 .flutter-plugins-dependencies
+**/.flutter-plugins-dependencies
 *.iml
 *.log
 
@@ -37,11 +40,23 @@ build_output*.txt
 .pub-cache/
 pubspec.lock
 
-# Secrets
+# Secrets - NEVER commit these
 .env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
 *.env
 *.jks
 *.keystore
+*.p12
+*.pem
 **/android/key.properties
 **/android/app/key.properties
 **/google-services.json
+**/*firebase-adminsdk*.json
+**/service-account*.json
+**/client_secret_*.json
+**/android/build/
+builds/

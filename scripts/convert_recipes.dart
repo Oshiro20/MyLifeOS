@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-const recetasDir = 'Recetas';
+const recetasDir = 'scripts/sources/recetas';
 const outputFile = 'packages/core/assets/recipes/local_recipes.json';
 
 final Map<String, String> categoriaToTipoComida = {

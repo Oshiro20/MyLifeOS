@@ -39,8 +39,8 @@ class ImageCompressionUtil {
         final originalSize = await originalFile.length();
         final compressedSize = await compressedFile.length();
         if (originalSize > 0) {
-          final reduction = ((1 - compressedSize / originalSize) * 100)
-              .toStringAsFixed(1);
+          final reduction =
+              ((1 - compressedSize / originalSize) * 100).toStringAsFixed(1);
           debugPrint(
               '🗜️ [ImageCompression] Compressed: ${originalSize ~/ 1024}KB → ${compressedSize ~/ 1024}KB ($reduction% reduction)');
         }
