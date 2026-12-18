@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -114,12 +115,61 @@ class BackupMetadata {
 /// precios, notificaciones, comidas guardadas, tema) + opcionalmente fotos del Armario/FoodCoach.
 class BackupService {
   static const _lastBackupPrefKey = 'mylifeos_last_backup_at';
-  static const _maxCloudPhotoTotalBytes = 28 * 1024 * 1024; // 28 MB seguro para Render
+  static const _cloudUploadLockUntilPrefKey = 'mylifeos_cloud_upload_lock_until';
+  static const _maxCloudPhotoTotalBytes = 5 * 1024 * 1024; // 5 MB máximo en la nube
+
+  static Future<CloudBackupOperationResult>? _inFlightCloudUpload;
+
+  /// Indica si hay una subida a la nube activa en este isolate.
+  static bool get isCloudUploadInProgress => _inFlightCloudUpload != null;
+
+  /// Indica si hay una subida a la nube activa en este u otro isolate (ej. WorkManager).
+  static Future<bool> isCloudUploadLocked() async {
+    if (_inFlightCloudUpload != null) return true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final iso = prefs.getString(_cloudUploadLockUntilPrefKey);
+      if (iso == null || iso.isEmpty) return false;
+      final until = DateTime.tryParse(iso);
+      if (until == null || !until.isAfter(DateTime.now())) {
+        await prefs.remove(_cloudUploadLockUntilPrefKey);
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> _acquireCrossIsolateLock() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final until = DateTime.now().add(const Duration(minutes: 5));
+      await prefs.setString(
+        _cloudUploadLockUntilPrefKey,
+        until.toIso8601String(),
+      );
+    } catch (_) {}
+  }
+
+  static Future<void> _releaseCrossIsolateLock() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_cloudUploadLockUntilPrefKey);
+    } catch (_) {}
+  }
 
   static const Set<String> _excludedPrefKeys = {
     'mylifeos_cloud_device_id',
     'mylifeos_cloud_backup_updated_at',
     'mylifeos_cloud_backup_last_synced',
+    'mylifeos_cloud_backup_checksum',
+    'mylifeos_cloud_backup_content_checksum',
+    'mylifeos_cf_cooldown_until',
+    'mylifeos_cloud_upload_lock_until',
+    'mylifeos_last_backup_at',
+    'auto_backup_last_run_iso',
+    'auto_backup_last_run_status',
   };
 
   static const Set<String> _photoExtensions = {
@@ -149,6 +199,7 @@ class BackupService {
         BackupMetadata metadata,
         int photosCount,
         int prefsCount,
+        String contentChecksum,
       })> buildBackupPackageBytes({
     bool includePhotos = false,
     int? maxPhotoTotalBytes,
@@ -165,12 +216,21 @@ class BackupService {
     final archive = Archive();
     archive.addFile(ArchiveFile('mylifeos.sqlite', dbBytes.length, dbBytes));
 
-    // Exportar preferencias no sensibles de SharedPreferences
+    // Exportar preferencias no sensibles de SharedPreferences (ordenadas para hash determinista)
     final prefsExport = await _exportPreferencesMap();
-    final prefsBytes = utf8.encode(jsonEncode(prefsExport));
+    final sortedPrefKeys = prefsExport.keys.toList()..sort();
+    final canonicalPrefs = <String, dynamic>{
+      for (final k in sortedPrefKeys) k: prefsExport[k],
+    };
+    final prefsBytes = utf8.encode(jsonEncode(canonicalPrefs));
     archive.addFile(
       ArchiveFile('preferences.json', prefsBytes.length, prefsBytes),
     );
+
+    final contentHasher = BytesBuilder(copy: false)
+      ..add(dbBytes)
+      ..add(prefsBytes)
+      ..add(utf8.encode('|photos:$includePhotos|'));
 
     // Exportar fotos del directorio de documentos (Armario, FoodCoach, etc.) si se solicita
     int photosCount = 0;
@@ -179,6 +239,7 @@ class BackupService {
       int accumulated = 0;
       final cap = maxPhotoTotalBytes ?? _maxCloudPhotoTotalBytes;
       if (docsDir.existsSync()) {
+        final photoEntries = <({String rel, File file, int size})>[];
         await for (final entity
             in docsDir.list(recursive: true, followLinks: false)) {
           if (entity is! File) continue;
@@ -190,16 +251,26 @@ class BackupService {
           if (rel.startsWith('auto_backups/') || rel.contains('..')) continue;
           final stat = await entity.stat();
           if (stat.size <= 0) continue;
-          if (accumulated + stat.size > cap) continue;
-          final fileBytes = await entity.readAsBytes();
+          photoEntries.add((rel: rel, file: entity, size: stat.size));
+        }
+        photoEntries.sort((a, b) => a.rel.compareTo(b.rel));
+        for (final item in photoEntries) {
+          if (accumulated + item.size > cap) continue;
+          final fileBytes = await item.file.readAsBytes();
           archive.addFile(
-            ArchiveFile('photos/$rel', fileBytes.length, fileBytes),
+            ArchiveFile('photos/${item.rel}', fileBytes.length, fileBytes),
           );
+          contentHasher
+            ..add(utf8.encode(item.rel))
+            ..add(fileBytes);
           accumulated += fileBytes.length;
           photosCount++;
         }
       }
     }
+
+    final contentChecksum =
+        sha256.convert(contentHasher.takeBytes()).toString();
 
     final ts = DateTime.now();
     final metadata = BackupMetadata(
@@ -221,6 +292,7 @@ class BackupService {
       metadata: metadata,
       photosCount: photosCount,
       prefsCount: prefsExport.length,
+      contentChecksum: contentChecksum,
     );
   }
 
@@ -406,12 +478,79 @@ class BackupService {
   Future<CloudBackupOperationResult> uploadToCloud({
     bool includePhotos = false,
     bool force = false,
+    bool isAutomatic = false,
   }) async {
+    // Mutex / single-flight en este isolate
+    if (_inFlightCloudUpload != null) {
+      if (isAutomatic) {
+        return const CloudBackupOperationResult(
+          success: false,
+          message: 'Respaldo automático omitido: ya hay una subida en curso.',
+        );
+      }
+      return _inFlightCloudUpload!;
+    }
+
+    // Lock entre isolates (UI vs WorkManager)
+    if (await isCloudUploadLocked()) {
+      return const CloudBackupOperationResult(
+        success: false,
+        message: 'Ya hay una subida a la nube en curso. Espera a que termine.',
+      );
+    }
+
+    // Respetar cooldown de Cloudflare sin generar tráfico adicional
+    final cooldown = await WalletCloudService.getCloudflareCooldownRemaining();
+    if (cooldown != null) {
+      return CloudBackupOperationResult(
+        success: false,
+        message: WalletCloudService.formatCooldownMessage(cooldown),
+      );
+    }
+
+    final future = _runCloudUpload(
+      includePhotos: includePhotos,
+      force: force,
+    );
+    _inFlightCloudUpload = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightCloudUpload, future)) {
+        _inFlightCloudUpload = null;
+      }
+    }
+  }
+
+  Future<CloudBackupOperationResult> _runCloudUpload({
+    required bool includePhotos,
+    required bool force,
+  }) async {
+    await _acquireCrossIsolateLock();
     try {
       final pkg = await buildBackupPackageBytes(
         includePhotos: includePhotos,
         maxPhotoTotalBytes: _maxCloudPhotoTotalBytes,
       );
+
+      // Si el contenido local no cambió desde el último respaldo exitoso en la nube, evitar subida
+      if (!force) {
+        final session = await WalletCloudService.getSession();
+        final lastContentChecksum =
+            await WalletCloudService.getLastCloudContentChecksum();
+        if (session.serverUpdatedAt != null &&
+            session.serverUpdatedAt!.isNotEmpty &&
+            lastContentChecksum != null &&
+            lastContentChecksum == pkg.contentChecksum) {
+          return CloudBackupOperationResult(
+            success: true,
+            message: '☁️ Tu respaldo en la nube ya está al día.',
+            sizeBytes: pkg.bytes.length,
+            photosCount: pkg.photosCount,
+          );
+        }
+      }
+
       final res = await WalletCloudService.uploadMyLifeOSBackup(
         zipBytes: pkg.bytes,
         schemaVersion: pkg.metadata.schemaVersion_,
@@ -419,6 +558,9 @@ class BackupService {
         force: force,
       );
       if (res.success) {
+        await WalletCloudService.saveLastCloudContentChecksum(
+          pkg.contentChecksum,
+        );
         await _recordLastBackupDate(DateTime.now());
       }
       return CloudBackupOperationResult(
@@ -434,6 +576,8 @@ class BackupService {
         success: false,
         message: 'Error empaquetando copia para la nube: $e',
       );
+    } finally {
+      await _releaseCrossIsolateLock();
     }
   }
 

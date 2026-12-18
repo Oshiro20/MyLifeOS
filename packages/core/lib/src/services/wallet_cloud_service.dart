@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -69,8 +70,237 @@ class WalletCloudService {
   static const _deviceIdPrefKey = 'mylifeos_cloud_device_id';
   static const _serverUpdatedAtPrefKey = 'mylifeos_cloud_backup_updated_at';
   static const _lastCloudSyncedPrefKey = 'mylifeos_cloud_backup_last_synced';
+  static const _lastCloudChecksumPrefKey = 'mylifeos_cloud_backup_checksum';
+  static const _lastCloudContentChecksumPrefKey =
+      'mylifeos_cloud_backup_content_checksum';
+  static const _cfCooldownUntilPrefKey = 'mylifeos_cf_cooldown_until';
+
+  static const _cfChallengeMessage =
+      'La nube está aplicando protección antiabuso. Espera unos minutos antes de reintentar.';
 
   static const _storage = FlutterSecureStorage();
+  static final _jitterRandom = Random();
+  static DateTime? _lastAwakeAt;
+  static Future<({bool ok, String? errorMessage})>? _activeWarmUp;
+
+  /// Devuelve el tiempo restante de cooldown por protección antiabuso de Cloudflare,
+  /// o `null` si no hay cooldown activo.
+  static Future<Duration?> getCloudflareCooldownRemaining() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final iso = prefs.getString(_cfCooldownUntilPrefKey);
+      if (iso == null || iso.isEmpty) return null;
+      final until = DateTime.tryParse(iso);
+      if (until == null) {
+        await prefs.remove(_cfCooldownUntilPrefKey);
+        return null;
+      }
+      final remaining = until.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        await prefs.remove(_cfCooldownUntilPrefKey);
+        return null;
+      }
+      return remaining;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String formatCooldownMessage(Duration remaining) {
+    final mins = remaining.inMinutes + 1;
+    return 'La nube está aplicando protección antiabuso. Espera aprox. $mins min antes de reintentar.';
+  }
+
+  static Future<String?> getLastCloudChecksum() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_lastCloudChecksumPrefKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> getLastCloudContentChecksum() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_lastCloudContentChecksumPrefKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveLastCloudContentChecksum(String checksum) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_lastCloudContentChecksumPrefKey, checksum);
+    } catch (_) {}
+  }
+
+  static bool _isCloudflareChallenge(http.Response response) {
+    final cfMitigated =
+        (response.headers['cf-mitigated'] ?? '').toLowerCase();
+    if (cfMitigated.contains('challenge')) return true;
+
+    if (response.statusCode == 429) {
+      final contentType =
+          (response.headers['content-type'] ?? '').toLowerCase();
+      if (contentType.contains('text/html')) return true;
+      final preview = utf8
+          .decode(response.bodyBytes.take(512).toList(), allowMalformed: true)
+          .toLowerCase();
+      if (preview.contains('<!doctype html') ||
+          preview.contains('<html') ||
+          preview.contains('just a moment')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static Duration? _parseRetryAfter(http.Response response) {
+    final raw = response.headers['retry-after']?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final seconds = int.tryParse(raw);
+    if (seconds != null && seconds > 0) {
+      return Duration(seconds: seconds);
+    }
+    try {
+      final target = HttpDate.parse(raw);
+      final diff = target.difference(DateTime.now().toUtc());
+      if (diff > Duration.zero) return diff;
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<void> _recordCloudflareCooldown(http.Response response) async {
+    try {
+      final retryAfter = _parseRetryAfter(response);
+      var cooldown = const Duration(minutes: 10);
+      if (retryAfter != null && retryAfter > cooldown) {
+        cooldown = retryAfter;
+      }
+      if (cooldown > const Duration(minutes: 30)) {
+        cooldown = const Duration(minutes: 30);
+      }
+      final until = DateTime.now().add(cooldown);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_cfCooldownUntilPrefKey, until.toIso8601String());
+      _lastAwakeAt = null;
+    } catch (_) {}
+  }
+
+  /// Despierta la instancia de Render consultando `GET /health` antes de operar.
+  /// Usa single-flight para evitar ráfagas simultáneas.
+  static Future<({bool ok, String? errorMessage})> ensureServerAwake({
+    int maxAttempts = 15,
+  }) async {
+    final cooldown = await getCloudflareCooldownRemaining();
+    if (cooldown != null) {
+      return (ok: false, errorMessage: formatCooldownMessage(cooldown));
+    }
+    if (_lastAwakeAt != null &&
+        DateTime.now().difference(_lastAwakeAt!) < const Duration(minutes: 5)) {
+      return (ok: true, errorMessage: null);
+    }
+    if (_activeWarmUp != null) {
+      return _activeWarmUp!;
+    }
+
+    final future = _doEnsureServerAwake(maxAttempts: maxAttempts);
+    _activeWarmUp = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_activeWarmUp, future)) {
+        _activeWarmUp = null;
+      }
+    }
+  }
+
+  static Future<({bool ok, String? errorMessage})> _doEnsureServerAwake({
+    required int maxAttempts,
+  }) async {
+    try {
+      final baseUrl = await getBaseUrl();
+      final uri = Uri.parse(baseUrl);
+      final healthUri = Uri.parse('${uri.origin}/health');
+
+      for (var i = 0; i < maxAttempts; i++) {
+        try {
+          final r =
+              await http.get(healthUri).timeout(const Duration(seconds: 15));
+          if (r.statusCode == 200) {
+            _lastAwakeAt = DateTime.now();
+            return (ok: true, errorMessage: null);
+          }
+          if (_isCloudflareChallenge(r) || r.statusCode == 429) {
+            await _recordCloudflareCooldown(r);
+            return (ok: false, errorMessage: _cfChallengeMessage);
+          }
+          if (i < maxAttempts - 1) {
+            final retryAfter = _parseRetryAfter(r);
+            final delay = retryAfter != null
+                ? Duration(seconds: retryAfter.inSeconds.clamp(2, 60))
+                : Duration(seconds: 3 + i);
+            await Future.delayed(delay);
+          }
+        } catch (_) {
+          if (i < maxAttempts - 1) {
+            await Future.delayed(Duration(seconds: 3 + i));
+          }
+        }
+      }
+      return (
+        ok: false,
+        errorMessage:
+            'El servidor en la nube está tardando en despertar. Inténtalo nuevamente en unos minutos.',
+      );
+    } catch (e) {
+      return (
+        ok: false,
+        errorMessage: 'No se pudo conectar con la nube: $e',
+      );
+    }
+  }
+
+  /// Ejecuta una petición HTTP con backoff exponencial + jitter solo para 502/503/504.
+  /// Nunca reintenta en 429 / Cloudflare challenge ni en errores 4xx.
+  static Future<http.Response> _sendWithRetry(
+    Future<http.Response> Function() requestFn, {
+    int maxRetries = 3,
+  }) async {
+    const backoffSeconds = [5, 15, 45];
+    late http.Response response;
+    for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      response = await requestFn();
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        _lastAwakeAt = DateTime.now();
+        return response;
+      }
+      if (_isCloudflareChallenge(response) || response.statusCode == 429) {
+        await _recordCloudflareCooldown(response);
+        return response;
+      }
+      final isTransientGateway = response.statusCode == 502 ||
+          response.statusCode == 503 ||
+          response.statusCode == 504;
+      if (!isTransientGateway || attempt >= maxRetries) {
+        return response;
+      }
+      final retryAfter = _parseRetryAfter(response);
+      final baseSec = backoffSeconds[
+          attempt < backoffSeconds.length ? attempt : backoffSeconds.length - 1];
+      final jitterMs = _jitterRandom.nextInt(2500);
+      final wait = retryAfter != null
+          ? Duration(
+              milliseconds:
+                  (retryAfter.inSeconds.clamp(2, 60) * 1000) + jitterMs,
+            )
+          : Duration(seconds: baseSec, milliseconds: jitterMs);
+      await Future.delayed(wait);
+    }
+    return response;
+  }
 
   static Future<String> getBaseUrl() async {
     try {
@@ -182,6 +412,9 @@ class WalletCloudService {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_serverUpdatedAtPrefKey);
       await prefs.remove(_lastCloudSyncedPrefKey);
+      await prefs.remove(_lastCloudChecksumPrefKey);
+      await prefs.remove(_lastCloudContentChecksumPrefKey);
+      await prefs.remove(_cfCooldownUntilPrefKey);
     } catch (_) {}
   }
 
@@ -262,35 +495,81 @@ class WalletCloudService {
     }
   }
 
-  /// Sincroniza los datos del perfil desde el servidor (`GET /api/auth/me`).
-  static Future<({bool success, String message})> fetchProfile() async {
+  /// Sincroniza los datos del perfil (y metadatos del último backup) desde el servidor (`GET /api/auth/me`).
+  static Future<
+      ({
+        bool success,
+        String message,
+        MyLifeOSCloudBackupMeta? myLifeOSBackup,
+      })> fetchProfile() async {
     final session = await getSession();
     if (session.token == null || session.token!.isEmpty) {
-      return (success: false, message: 'No hay sesión activa.');
+      return (
+        success: false,
+        message: 'No hay sesión activa.',
+        myLifeOSBackup: null,
+      );
+    }
+    final cooldown = await getCloudflareCooldownRemaining();
+    if (cooldown != null) {
+      return (
+        success: false,
+        message: formatCooldownMessage(cooldown),
+        myLifeOSBackup: null,
+      );
     }
     try {
       final baseUrl = await getBaseUrl();
-      final response = await http
-          .get(
-            Uri.parse('$baseUrl/auth/me'),
-            headers: {'Authorization': 'Bearer ${session.token}'},
-          )
-          .timeout(const Duration(seconds: 25));
+      final response = await _sendWithRetry(
+        () => http
+            .get(
+              Uri.parse('$baseUrl/auth/me'),
+              headers: {'Authorization': 'Bearer ${session.token}'},
+            )
+            .timeout(const Duration(seconds: 25)),
+        maxRetries: 2,
+      );
       if (response.statusCode == 401) {
         await signOut();
-        return (success: false, message: 'Sesión expirada.');
+        return (
+          success: false,
+          message: 'Sesión expirada.',
+          myLifeOSBackup: null,
+        );
       }
       final body = _tryDecodeMap(response.bodyBytes);
       if (response.statusCode == 200) {
         await _saveProfileMeta(body?['user'] as Map<String, dynamic>?);
-        return (success: true, message: 'OK');
+        final backupMeta = MyLifeOSCloudBackupMeta.fromJson(
+          body?['myLifeOSBackup'] as Map<String, dynamic>?,
+        );
+        if (backupMeta.exists &&
+            backupMeta.checksum != null &&
+            backupMeta.checksum!.isNotEmpty) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_lastCloudChecksumPrefKey, backupMeta.checksum!);
+        }
+        return (
+          success: true,
+          message: 'OK',
+          myLifeOSBackup: backupMeta,
+        );
       }
       return (
         success: false,
-        message: _friendlyErrorMessage(response.statusCode, body),
+        message: _friendlyErrorMessage(
+          response.statusCode,
+          body,
+          response: response,
+        ),
+        myLifeOSBackup: null,
       );
     } catch (e) {
-      return (success: false, message: 'Error consultando perfil: $e');
+      return (
+        success: false,
+        message: 'Error consultando perfil: $e',
+        myLifeOSBackup: null,
+      );
     }
   }
 
@@ -547,14 +826,25 @@ class WalletCloudService {
         latestBackup: null,
       );
     }
+    final cooldown = await getCloudflareCooldownRemaining();
+    if (cooldown != null) {
+      return (
+        success: false,
+        message: formatCooldownMessage(cooldown),
+        latestBackup: null,
+      );
+    }
     try {
       final baseUrl = await getBaseUrl();
-      final response = await http
-          .get(
-            Uri.parse('$baseUrl/mylifeos/backup/status'),
-            headers: {'Authorization': 'Bearer ${session.token}'},
-          )
-          .timeout(const Duration(seconds: 30));
+      final response = await _sendWithRetry(
+        () => http
+            .get(
+              Uri.parse('$baseUrl/mylifeos/backup/status'),
+              headers: {'Authorization': 'Bearer ${session.token}'},
+            )
+            .timeout(const Duration(seconds: 30)),
+        maxRetries: 2,
+      );
       if (response.statusCode == 401) {
         await signOut();
         return (
@@ -565,17 +855,28 @@ class WalletCloudService {
       }
       final body = _tryDecodeMap(response.bodyBytes);
       if (response.statusCode == 200) {
+        final latest = MyLifeOSCloudBackupMeta.fromJson(
+          body?['latestBackup'] as Map<String, dynamic>?,
+        );
+        if (latest.exists &&
+            latest.checksum != null &&
+            latest.checksum!.isNotEmpty) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_lastCloudChecksumPrefKey, latest.checksum!);
+        }
         return (
           success: true,
           message: 'OK',
-          latestBackup: MyLifeOSCloudBackupMeta.fromJson(
-            body?['latestBackup'] as Map<String, dynamic>?,
-          ),
+          latestBackup: latest,
         );
       }
       return (
         success: false,
-        message: _friendlyErrorMessage(response.statusCode, body),
+        message: _friendlyErrorMessage(
+          response.statusCode,
+          body,
+          response: response,
+        ),
         latestBackup: null,
       );
     } catch (e) {
@@ -608,29 +909,81 @@ class WalletCloudService {
         serverBackup: null,
       );
     }
+    final cooldown = await getCloudflareCooldownRemaining();
+    if (cooldown != null) {
+      return (
+        success: false,
+        message: formatCooldownMessage(cooldown),
+        hasConflict: false,
+        serverBackup: null,
+      );
+    }
     try {
+      // Despertar Render antes de enviar el archivo ZIP
+      final wake = await ensureServerAwake();
+      if (!wake.ok) {
+        return (
+          success: false,
+          message: wake.errorMessage ??
+              'El servidor en la nube no está disponible en este momento.',
+          hasConflict: false,
+          serverBackup: null,
+        );
+      }
+
       final baseUrl = await getBaseUrl();
       final identity = await getOrCreateDeviceIdentity();
       final checksum = sha256.convert(zipBytes).toString();
-      final response = await http
-          .post(
-            Uri.parse('$baseUrl/mylifeos/backup/upload'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer ${session.token}',
-            },
-            body: jsonEncode({
-              'deviceId': identity.deviceId,
-              'deviceName': identity.deviceName,
-              'schemaVersion': schemaVersion,
-              'includesPhotos': includesPhotos,
-              'checksum': checksum,
-              'payloadBase64': base64Encode(zipBytes),
-              'baseUpdatedAt': session.serverUpdatedAt,
-              'force': force,
-            }),
-          )
-          .timeout(const Duration(seconds: 90));
+      final uploadUri = Uri.parse('$baseUrl/mylifeos/backup/upload');
+
+      // Envío binario directo (application/zip) para ahorrar ~25% de ancho de banda y RAM
+      var response = await _sendWithRetry(
+        () => http
+            .post(
+              uploadUri,
+              headers: {
+                'Content-Type': 'application/zip',
+                'Authorization': 'Bearer ${session.token}',
+                'X-Device-Id': identity.deviceId,
+                'X-Device-Name': Uri.encodeComponent(identity.deviceName),
+                'X-Schema-Version': '$schemaVersion',
+                'X-Includes-Photos': includesPhotos ? 'true' : 'false',
+                'X-Checksum': checksum,
+                if (session.serverUpdatedAt != null &&
+                    session.serverUpdatedAt!.isNotEmpty)
+                  'X-Base-Updated-At': session.serverUpdatedAt!,
+                'X-Force': force ? 'true' : 'false',
+              },
+              body: zipBytes,
+            )
+            .timeout(const Duration(seconds: 180)),
+      );
+
+      // Compatibilidad retroactiva si el backend aún no ha sido actualizado para application/zip
+      if ((response.statusCode == 400 || response.statusCode == 415) &&
+          !_isCloudflareChallenge(response)) {
+        response = await _sendWithRetry(
+          () => http
+              .post(
+                uploadUri,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer ${session.token}',
+                },
+                body: jsonEncode({
+                  'deviceId': identity.deviceId,
+                  'deviceName': identity.deviceName,
+                  'schemaVersion': schemaVersion,
+                  'includesPhotos': includesPhotos,
+                  'checksum': checksum,
+                  'payloadBase64': base64Encode(zipBytes),
+                  'baseUpdatedAt': session.serverUpdatedAt,
+                  'force': force,
+                }),
+              )
+              .timeout(const Duration(seconds: 180)),
+        );
+      }
 
       final body = _tryDecodeMap(response.bodyBytes);
       if (response.statusCode == 401) {
@@ -663,22 +1016,32 @@ class WalletCloudService {
         if (latest.updatedAt != null) {
           await prefs.setString(_serverUpdatedAtPrefKey, latest.updatedAt!);
         }
+        if (latest.checksum != null && latest.checksum!.isNotEmpty) {
+          await prefs.setString(_lastCloudChecksumPrefKey, latest.checksum!);
+        }
         await prefs.setString(
           _lastCloudSyncedPrefKey,
           DateTime.now().toIso8601String(),
         );
+        final unchanged = body?['unchanged'] == true;
         return (
           success: true,
           hasConflict: false,
           serverBackup: latest,
-          message: '☁️ Backup de MyLifeOS subido a tu cuenta correctamente.',
+          message: unchanged
+              ? '☁️ Tu respaldo en la nube ya está al día.'
+              : '☁️ Backup de MyLifeOS subido a tu cuenta correctamente.',
         );
       }
       return (
         success: false,
         hasConflict: false,
         serverBackup: null,
-        message: _friendlyErrorMessage(response.statusCode, body),
+        message: _friendlyErrorMessage(
+          response.statusCode,
+          body,
+          response: response,
+        ),
       );
     } catch (e) {
       return (
@@ -706,14 +1069,36 @@ class WalletCloudService {
         latestBackup: null,
       );
     }
+    final cooldown = await getCloudflareCooldownRemaining();
+    if (cooldown != null) {
+      return (
+        success: false,
+        message: formatCooldownMessage(cooldown),
+        zipBytes: null,
+        latestBackup: null,
+      );
+    }
     try {
+      final wake = await ensureServerAwake();
+      if (!wake.ok) {
+        return (
+          success: false,
+          message: wake.errorMessage ??
+              'El servidor en la nube no está disponible en este momento.',
+          zipBytes: null,
+          latestBackup: null,
+        );
+      }
+
       final baseUrl = await getBaseUrl();
-      final response = await http
-          .get(
-            Uri.parse('$baseUrl/mylifeos/backup/download'),
-            headers: {'Authorization': 'Bearer ${session.token}'},
-          )
-          .timeout(const Duration(seconds: 90));
+      final response = await _sendWithRetry(
+        () => http
+            .get(
+              Uri.parse('$baseUrl/mylifeos/backup/download'),
+              headers: {'Authorization': 'Bearer ${session.token}'},
+            )
+            .timeout(const Duration(seconds: 180)),
+      );
 
       final body = _tryDecodeMap(response.bodyBytes);
       if (response.statusCode == 401) {
@@ -728,7 +1113,11 @@ class WalletCloudService {
       if (response.statusCode != 200 || body == null) {
         return (
           success: false,
-          message: _friendlyErrorMessage(response.statusCode, body),
+          message: _friendlyErrorMessage(
+            response.statusCode,
+            body,
+            response: response,
+          ),
           zipBytes: null,
           latestBackup: null,
         );
@@ -762,6 +1151,9 @@ class WalletCloudService {
       final prefs = await SharedPreferences.getInstance();
       if (latest.updatedAt != null) {
         await prefs.setString(_serverUpdatedAtPrefKey, latest.updatedAt!);
+      }
+      if (latest.checksum != null && latest.checksum!.isNotEmpty) {
+        await prefs.setString(_lastCloudChecksumPrefKey, latest.checksum!);
       }
       await prefs.setString(
         _lastCloudSyncedPrefKey,
@@ -947,11 +1339,18 @@ class WalletCloudService {
 
   static String _friendlyErrorMessage(
     int statusCode,
-    Map<String, dynamic>? body,
-  ) {
+    Map<String, dynamic>? body, {
+    http.Response? response,
+  }) {
+    if (response != null && _isCloudflareChallenge(response)) {
+      return _cfChallengeMessage;
+    }
     final serverMessage = body?['error'] ?? body?['message'];
     if (serverMessage != null && serverMessage.toString().trim().isNotEmpty) {
       return serverMessage.toString();
+    }
+    if (statusCode == 429) {
+      return _cfChallengeMessage;
     }
     if (statusCode == 502 || statusCode == 503 || statusCode == 504) {
       return 'El servidor en la nube está despertando ($statusCode). Inténtalo nuevamente en unos segundos.';

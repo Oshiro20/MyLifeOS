@@ -120,15 +120,25 @@ class AutoBackupService {
       final signedIn = await WalletCloudService.isSignedIn();
       if (!signedIn) {
         statuses.add('Nube omitida (sin sesión)');
+      } else if (await BackupService.isCloudUploadLocked()) {
+        statuses.add('Nube omitida (subida en curso)');
+      } else if (await WalletCloudService.getCloudflareCooldownRemaining() !=
+          null) {
+        statuses.add('Nube en pausa (protección antiabuso)');
       } else {
         final cloudRes = await backupService.uploadToCloud(
           includePhotos: includePhotos,
           force: false,
+          isAutomatic: true,
         );
         if (cloudRes.success) {
           statuses.add('Nube OK');
         } else if (cloudRes.hasConflict) {
           statuses.add('Nube pausada (conflicto multi-dispositivo)');
+        } else if (await WalletCloudService.getCloudflareCooldownRemaining() !=
+            null) {
+          // No devolver false a WorkManager para evitar reintentos que empeoren el bloqueo
+          statuses.add('Nube en pausa (protección antiabuso)');
         } else {
           allOk = false;
           statuses.add('Nube error');

@@ -1261,9 +1261,8 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
   Future<void> _refreshCloudInfo() async {
     if (!mounted) return;
     setState(() => _loadingCloud = true);
-    await WalletCloudService.fetchProfile();
+    final profileRes = await WalletCloudService.fetchProfile();
     final session = await WalletCloudService.getSession();
-    final status = await WalletCloudService.fetchMyLifeOSBackupStatus();
     if (!mounted) return;
     setState(() {
       _loadingCloud = false;
@@ -1271,8 +1270,8 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
       _cloudDisplayName = session.displayName;
       _cloudEmail = session.email;
       _cloudHasRecoveryKey = session.hasRecoveryKey;
-      if (status.success) {
-        _cloudBackupMeta = status.latestBackup;
+      if (profileRes.success && profileRes.myLifeOSBackup != null) {
+        _cloudBackupMeta = profileRes.myLifeOSBackup;
       }
     });
     if (session.displayName != null && session.displayName!.trim().isNotEmpty) {
@@ -2201,6 +2200,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
   }
 
   Future<void> _uploadToCloud({bool force = false}) async {
+    if (ref.read(backupProvider).isLoading) return;
     final res = await ref.read(backupProvider.notifier).uploadToCloud(
           includePhotos: _includePhotos,
           force: force,
@@ -2252,7 +2252,9 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
       return;
     }
 
-    await _refreshCloudInfo();
+    if (res.serverBackup != null) {
+      setState(() => _cloudBackupMeta = res.serverBackup);
+    }
     _snack(
       res.success
           ? '${res.message} (${_formatSize(res.sizeBytes)}${res.photosCount > 0 ? ', ${res.photosCount} fotos' : ''})'
