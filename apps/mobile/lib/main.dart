@@ -317,7 +317,6 @@ Future<SmartNotificationContext> _buildSmartNotificationContextFromDb(
             GeminiService(
               connectivity: ConnectivityService(),
               cache: OfflineCacheService(),
-              apiKey: '',
             ),
           );
           final stats = await fcRepo.getWeeklyStats();
