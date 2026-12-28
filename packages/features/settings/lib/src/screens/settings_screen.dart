@@ -105,8 +105,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final fg = isDark ? Colors.white : const Color(0xFF0A1F16);
     return showDialog(
       context: context,
-      builder: (_) => Dialog(
-        backgroundColor: Theme.of(context).cardColor,
+      builder: (dialogCtx) => Dialog(
+        backgroundColor: Theme.of(dialogCtx).cardColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -156,7 +156,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: () => Navigator.pop(dialogCtx),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF00C896),
                     shape: RoundedRectangleBorder(
@@ -2382,13 +2382,55 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
     final result = await ref.read(backupProvider.notifier).restoreFromCloud();
     if (!mounted) return;
     if (result is RestoreSuccess) {
-      _snack(
-        '✅ Restaurado (${result.prefsRestored} ajustes'
-        '${result.photosRestored > 0 ? ', ${result.photosRestored} fotos' : ''}). Reinicia la app para aplicar todos los cambios.',
+      await _showRestoreCompleteDialog(
+        prefsRestored: result.prefsRestored,
+        photosRestored: result.photosRestored,
       );
     } else if (result is BackupFailure) {
       _snack('❌ ${result.message}', isError: true);
     }
+  }
+
+  Future<void> _showRestoreCompleteDialog({
+    required int prefsRestored,
+    required int photosRestored,
+  }) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: Theme.of(dialogCtx).cardColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.check_circle, color: Color(0xFF00C896)),
+            SizedBox(width: 8),
+            Flexible(child: Text('Respaldo restaurado')),
+          ],
+        ),
+        content: Text(
+          '✅ Tus datos fueron restaurados correctamente ($prefsRestored ajustes'
+          '${photosRestored > 0 ? ', $photosRestored fotos' : ''}).\n\n'
+          'La app debe cerrarse para recargar la base de datos restaurada. Vuelve a abrir MyLifeOS enseguida.',
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00C896),
+            ),
+            onPressed: () {
+              Navigator.pop(dialogCtx);
+              SystemNavigator.pop();
+            },
+            child: const Text(
+              'Cerrar app para aplicar',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _toggleAutoBackup(bool enabled) async {
@@ -2794,7 +2836,10 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
     if (!mounted) return;
 
     if (backupResult is RestoreSuccess) {
-      _snack('✅ ¡Restauración exitosa! Reinicia la app para aplicar cambios.');
+      await _showRestoreCompleteDialog(
+        prefsRestored: backupResult.prefsRestored,
+        photosRestored: backupResult.photosRestored,
+      );
     } else if (backupResult is BackupFailure) {
       _snack('❌ ${backupResult.message}', isError: true);
     }
@@ -2811,8 +2856,8 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
     final fg = widget.isDark ? Colors.white : const Color(0xFF0A1F16);
     final result = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: Theme.of(dialogCtx).cardColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: Text(title,
             style: TextStyle(color: fg, fontWeight: FontWeight.w700)),
@@ -2825,7 +2870,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(dialogCtx, false),
             child: Text('Cancelar',
                 style: TextStyle(color: fg.withValues(alpha: 0.5))),
           ),
@@ -2835,7 +2880,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10)),
             ),
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(dialogCtx, true),
             child: Text(
               confirmLabel,
               style: const TextStyle(
@@ -3218,8 +3263,8 @@ Future<void> _confirmDeleteAll(BuildContext context, WidgetRef ref) async {
   final fg = isDark ? Colors.white : const Color(0xFF0A1F16);
   final step1 = await showDialog<bool>(
     context: context,
-    builder: (_) => AlertDialog(
-      backgroundColor: Theme.of(context).cardColor,
+    builder: (dialogCtx) => AlertDialog(
+      backgroundColor: Theme.of(dialogCtx).cardColor,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       title: const Text('🗑️ Borrar TODO',
           style: TextStyle(color: Colors.red, fontWeight: FontWeight.w700)),
@@ -3229,7 +3274,7 @@ Future<void> _confirmDeleteAll(BuildContext context, WidgetRef ref) async {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(dialogCtx, false),
           child: Text('Cancelar',
               style: TextStyle(color: fg.withValues(alpha: 0.5))),
         ),
@@ -3240,7 +3285,7 @@ Future<void> _confirmDeleteAll(BuildContext context, WidgetRef ref) async {
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),
-          onPressed: () => Navigator.pop(context, true),
+          onPressed: () => Navigator.pop(dialogCtx, true),
           child: const Text('Borrar todo',
               style:
                   TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
