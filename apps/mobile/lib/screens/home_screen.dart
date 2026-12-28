@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -919,6 +920,24 @@ class _AssistantChatSheet extends ConsumerStatefulWidget {
 class _AssistantChatSheetState extends ConsumerState<_AssistantChatSheet> {
   final _ctrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+  AiQuotaInfo? _quota;
+  bool _signedIn = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadQuota();
+  }
+
+  Future<void> _loadQuota() async {
+    final signedIn = await WalletCloudService.isSignedIn();
+    final quota = signedIn ? await WalletCloudService.fetchAiQuota() : null;
+    if (!mounted) return;
+    setState(() {
+      _signedIn = signedIn;
+      _quota = quota;
+    });
+  }
 
   @override
   void dispose() {
@@ -949,6 +968,7 @@ class _AssistantChatSheetState extends ConsumerState<_AssistantChatSheet> {
           walletContext: walletCtx,
           outfitContext: outfitCtx,
         );
+    unawaited(_loadQuota());
 
     if (mounted && _scrollCtrl.hasClients) {
       _scrollCtrl.animateTo(
@@ -995,13 +1015,44 @@ class _AssistantChatSheetState extends ConsumerState<_AssistantChatSheet> {
                       color: Color(0xFF00C896), size: 22),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                      'Asistente MyLifeOS',
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Asistente MyLifeOS',
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (!_signedIn)
+                          const Text(
+                            'Inicia sesión en Ajustes para usar la IA',
+                            style: TextStyle(
+                              color: Color(0xFFFFB74D),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          )
+                        else if (_quota != null)
+                          Text(
+                            _quota!.unlimited
+                                ? '✨ IA Ilimitada'
+                                : '✨ ${_quota!.textRemaining ?? 0}/${_quota!.textLimit ?? 30} consultas hoy',
+                            style: TextStyle(
+                              color: _quota!.unlimited
+                                  ? const Color(0xFF00C896)
+                                  : ((_quota!.textRemaining ?? 0) == 0
+                                      ? Colors.redAccent
+                                      : ((_quota!.textRemaining ?? 0) <= 5
+                                          ? const Color(0xFFFFB74D)
+                                          : const Color(0xFF00C896))),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                   if (messages.isNotEmpty)

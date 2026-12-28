@@ -8,6 +8,50 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+class AiQuotaInfo {
+  final bool unlimited;
+  final int textUsed;
+  final int? textLimit;
+  final int? textRemaining;
+  final int mediaUsed;
+  final int? mediaLimit;
+  final int? mediaRemaining;
+  final int tiktokUsed;
+  final int? tiktokLimit;
+  final int? tiktokRemaining;
+  final String? resetsAt;
+
+  const AiQuotaInfo({
+    this.unlimited = false,
+    this.textUsed = 0,
+    this.textLimit,
+    this.textRemaining,
+    this.mediaUsed = 0,
+    this.mediaLimit,
+    this.mediaRemaining,
+    this.tiktokUsed = 0,
+    this.tiktokLimit,
+    this.tiktokRemaining,
+    this.resetsAt,
+  });
+
+  factory AiQuotaInfo.fromJson(Map<String, dynamic> json) {
+    return AiQuotaInfo(
+      unlimited: json['unlimited'] == true,
+      textUsed: (json['textUsed'] as num?)?.toInt() ?? 0,
+      textLimit: (json['textLimit'] as num?)?.toInt(),
+      textRemaining: (json['textRemaining'] as num?)?.toInt(),
+      mediaUsed: (json['mediaUsed'] as num?)?.toInt() ?? 0,
+      mediaLimit: (json['mediaLimit'] as num?)?.toInt(),
+      mediaRemaining: (json['mediaRemaining'] as num?)?.toInt(),
+      tiktokUsed: (json['tiktokUsed'] as num?)?.toInt() ?? 0,
+      tiktokLimit: (json['tiktokLimit'] as num?)?.toInt(),
+      tiktokRemaining: (json['tiktokRemaining'] as num?)?.toInt(),
+      resetsAt: json['resetsAt'] as String?,
+    );
+  }
+}
+
 class RemoteBetaConfig {
   final bool aiEnabled;
   final bool tiktokImportEnabled;
@@ -864,6 +908,30 @@ class WalletCloudService {
       }
     } catch (_) {}
     return const RemoteBetaConfig();
+  }
+
+  /// Consulta el uso y límite diario de IA para la cuenta actual (`GET /api/ai/quota`).
+  static Future<AiQuotaInfo?> fetchAiQuota() async {
+    final session = await getSession();
+    if (session.token == null || session.token!.isEmpty) return null;
+    final cooldown = await getCloudflareCooldownRemaining();
+    if (cooldown != null) return null;
+    try {
+      final baseUrl = await getBaseUrl();
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl/ai/quota'),
+            headers: {'Authorization': 'Bearer ${session.token}'},
+          )
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        final body = _tryDecodeMap(response.bodyBytes);
+        if (body != null) return AiQuotaInfo.fromJson(body);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Envía feedback de beta al backend (`POST /api/feedback`) sin datos sensibles.

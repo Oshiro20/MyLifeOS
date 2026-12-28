@@ -1219,6 +1219,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
   String? _cloudEmail;
   bool _cloudHasRecoveryKey = false;
   MyLifeOSCloudBackupMeta? _cloudBackupMeta;
+  AiQuotaInfo? _aiQuota;
   bool _loadingCloud = false;
 
   bool _includePhotos = false;
@@ -1263,6 +1264,9 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
     setState(() => _loadingCloud = true);
     final profileRes = await WalletCloudService.fetchProfile();
     final session = await WalletCloudService.getSession();
+    final quota = (session.token != null && session.token!.isNotEmpty)
+        ? await WalletCloudService.fetchAiQuota()
+        : null;
     if (!mounted) return;
     setState(() {
       _loadingCloud = false;
@@ -1270,6 +1274,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
       _cloudDisplayName = session.displayName;
       _cloudEmail = session.email;
       _cloudHasRecoveryKey = session.hasRecoveryKey;
+      _aiQuota = quota;
       if (profileRes.success && profileRes.myLifeOSBackup != null) {
         _cloudBackupMeta = profileRes.myLifeOSBackup;
       }
@@ -2570,6 +2575,19 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
+                      if (_aiQuota != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          _aiQuota!.unlimited
+                              ? '✨ Cuota IA: Ilimitada en tu cuenta'
+                              : '✨ IA hoy: Texto ${_aiQuota!.textUsed}/${_aiQuota!.textLimit ?? 30} · Fotos ${_aiQuota!.mediaUsed}/${_aiQuota!.mediaLimit ?? 5} (compartido con WalletAI)',
+                          style: TextStyle(
+                            color: muted,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                       if (!_cloudHasRecoveryKey) ...[
                         const SizedBox(height: 6),
                         InkWell(
