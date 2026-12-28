@@ -57,6 +57,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
         actions: [
           IconButton(
+            icon: Icon(Icons.share_outlined,
+                color: isDark
+                    ? Colors.white70
+                    : const Color(0xFF4A7A65).withValues(alpha: 0.8)),
+            onPressed: () => _showShareAppSheet(context),
+            tooltip: 'Compartir app',
+          ),
+          IconButton(
             icon: Icon(Icons.info_outline,
                 color: isDark
                     ? Colors.white54
@@ -155,6 +163,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(dialogCtx);
+                    _showShareAppSheet(context);
+                  },
+                  icon: const Icon(Icons.share_outlined, size: 18),
+                  label: const Text('Compartir MyLifeOS'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF00C896),
+                    side: const BorderSide(color: Color(0xFF00C896)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
                 child: ElevatedButton(
                   onPressed: () => Navigator.pop(dialogCtx),
                   style: ElevatedButton.styleFrom(
@@ -178,6 +206,97 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  void _showShareAppSheet(BuildContext context) {
+    final messenger = ScaffoldMessenger.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).cardColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        final onSurface = Theme.of(sheetCtx).colorScheme.onSurface;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Compartir MyLifeOS',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: onSurface,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Elige cómo compartir la app con otra persona.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: onSurface.withValues(alpha: 0.65),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0x1F00C896),
+                    child: Icon(Icons.android, color: Color(0xFF00C896)),
+                  ),
+                  title: const Text('Compartir archivo APK'),
+                  subtitle: const Text(
+                    'WhatsApp, Bluetooth, Quick Share o Telegram · sin usar GitHub',
+                  ),
+                  onTap: () async {
+                    Navigator.pop(sheetCtx);
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text('Preparando archivo APK...'),
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                    final res = await AppShareService.shareApk();
+                    if (!res.success) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text('❌ ${res.message}'),
+                          backgroundColor: Colors.redAccent,
+                        ),
+                      );
+                    }
+                  },
+                ),
+                const SizedBox(height: 4),
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0x1F00C896),
+                    child: Icon(Icons.link, color: Color(0xFF00C896)),
+                  ),
+                  title: const Text('Compartir enlace de descarga'),
+                  subtitle: const Text(
+                    'Ligero, ideal para correo o datos móviles',
+                  ),
+                  onTap: () async {
+                    Navigator.pop(sheetCtx);
+                    await AppShareService.shareDownloadLink();
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
