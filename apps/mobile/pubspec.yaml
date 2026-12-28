@@ -1,7 +1,7 @@
 name: my_life_os
 description: "MyLifeOS — Tu sistema operativo personal."
 publish_to: 'none'
-version: 3.15.0+131
+version: 3.15.1+132
 
 resolution: workspace
 
