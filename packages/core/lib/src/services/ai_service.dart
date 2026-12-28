@@ -15,107 +15,12 @@ import 'wallet_cloud_service.dart';
 class GeminiService {
   final ConnectivityService _connectivity;
   final OfflineCacheService _cache;
-  final String _apiKey;
-
-  static const String _defaultModel = 'gemini-2.5-flash';
 
   GeminiService({
     required ConnectivityService connectivity,
     required OfflineCacheService cache,
-    required String apiKey,
   })  : _connectivity = connectivity,
-        _cache = cache,
-        _apiKey = apiKey;
-
-  String get apiKey => _apiKey;
-
-  /// Llama directamente a la API REST de Gemini cuando existe [apiKey] local (`--dart-define`).
-  static Future<String?> callGeminiDirectRest({
-    required String apiKey,
-    required String userMessage,
-    String? systemPrompt,
-    List<Map<String, String>> mediaItems = const [],
-    List<Map<String, String>> history = const [],
-    bool expectJson = false,
-  }) async {
-    if (apiKey.isEmpty) return null;
-
-    final contents = <Map<String, dynamic>>[];
-    for (final msg in history) {
-      final text = msg['text'] ?? '';
-      if (text.isEmpty) continue;
-      contents.add({
-        'role': msg['role'] == 'model' ? 'model' : 'user',
-        'parts': [
-          {'text': text}
-        ],
-      });
-    }
-
-    final currentParts = <Map<String, dynamic>>[
-      {'text': userMessage},
-      for (final item in mediaItems)
-        if ((item['base64'] ?? '').isNotEmpty)
-          {
-            'inlineData': {
-              'mimeType': item['mimeType'] ?? 'image/jpeg',
-              'data': item['base64'],
-            }
-          },
-    ];
-    contents.add({
-      'role': 'user',
-      'parts': currentParts,
-    });
-
-    final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/$_defaultModel:generateContent?key=$apiKey',
-    );
-    final payload = <String, dynamic>{
-      if (systemPrompt != null && systemPrompt.isNotEmpty)
-        'systemInstruction': {
-          'parts': [
-            {'text': systemPrompt}
-          ],
-        },
-      'contents': contents,
-      'generationConfig': {
-        'temperature': 0.4,
-        'topK': 32,
-        'topP': 1,
-        'maxOutputTokens': 8192,
-        if (expectJson) 'responseMimeType': 'application/json',
-      },
-    };
-
-    final response = await http
-        .post(
-          uri,
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(payload),
-        )
-        .timeout(const Duration(seconds: 60));
-
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw HttpException(
-        'Gemini REST HTTP ${response.statusCode}',
-        uri: uri,
-      );
-    }
-
-    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-    if (decoded is! Map<String, dynamic>) return null;
-    final candidates = decoded['candidates'] as List<dynamic>?;
-    if (candidates == null || candidates.isEmpty) return null;
-    final content = (candidates.first as Map<String, dynamic>)['content']
-        as Map<String, dynamic>?;
-    final parts = content?['parts'] as List<dynamic>?;
-    if (parts == null || parts.isEmpty) return null;
-    return parts
-        .whereType<Map<String, dynamic>>()
-        .map((p) => p['text']?.toString() ?? '')
-        .join();
-  }
+        _cache = cache;
 
   /// Genera hash determinístico entre ejecuciones para claves de caché.
   static String _stableHash(String input) =>
@@ -176,21 +81,6 @@ class GeminiService {
           'base64': base64Encode(bytes),
           'mimeType': mime,
         });
-      }
-    }
-
-    if (_apiKey.isNotEmpty) {
-      try {
-        final text = await callGeminiDirectRest(
-          apiKey: _apiKey,
-          userMessage: prompt,
-          mediaItems: mediaItems,
-          expectJson: expectJson,
-        );
-        if (text != null && text.isNotEmpty) return text;
-      } catch (e) {
-        debugPrint(
-            '[GeminiService] Direct call failed, trying Render proxy: $e');
       }
     }
 
@@ -1248,16 +1138,10 @@ final geminiProvider = Provider<GeminiService>((ref) {
   final connectivity = ref.watch(connectivityProvider);
   final cache = ref.watch(offlineCacheProvider);
 
-  // Opcional en desarrollo (--dart-define=GEMINI_API_KEY).
-  // En producción sin key local, GeminiService usa automáticamente el proxy seguro en Render.
-  const apiKey = String.fromEnvironment('GEMINI_API_KEY');
-
-  debugPrint(
-      '🔑 Gemini Mode: ${apiKey.isNotEmpty ? "Direct REST + Render fallback" : "Render Cloud Proxy"}');
+  debugPrint('🔑 Gemini Mode: Authenticated Render Cloud Proxy');
 
   return GeminiService(
     connectivity: connectivity,
     cache: cache,
-    apiKey: apiKey,
   );
 });

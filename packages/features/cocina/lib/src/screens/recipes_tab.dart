@@ -109,13 +109,12 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
   bool _sortByPantry = false;
   String _searchQuery = '';
   bool _autoCategorizing = false;
+  final Set<String> _categorizedIdsThisSession = {};
   final TextEditingController _searchCtrl = TextEditingController();
 
   bool _needsCategorization(Recipe r) =>
-      r.tipoComida == null ||
-      r.tipoComida == MealType.otro ||
-      r.tipoComida == MealType.almuerzo ||
-      r.tipoComida == MealType.cena;
+      (r.tipoComida == null || r.tipoComida == MealType.otro) &&
+      !_categorizedIdsThisSession.contains(r.id);
 
   Future<void> _autoCategorizeWithGemini(List<Recipe> candidates) async {
     if (_autoCategorizing || candidates.isEmpty) return;
@@ -133,6 +132,7 @@ class _RecipesTabState extends ConsumerState<RecipesTab> with AppFeedback {
                 ))
             .toList(),
       );
+      _categorizedIdsThisSession.addAll(candidates.map((c) => c.id));
 
       if (mapping.isEmpty) {
         if (mounted) {

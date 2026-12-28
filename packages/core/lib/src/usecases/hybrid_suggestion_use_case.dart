@@ -1,15 +1,12 @@
 import 'package:domain/domain.dart';
-import '../services/the_meal_db_service.dart';
 import '../services/local_recipe_database_service.dart';
 
 class HybridSuggestionUseCase {
   final ICocinaRepository repository;
-  final TheMealDBService apiService;
   final LocalRecipeDatabaseService localDbService;
 
   HybridSuggestionUseCase({
     required this.repository,
-    required this.apiService,
     LocalRecipeDatabaseService? localDbService,
   }) : localDbService = localDbService ?? LocalRecipeDatabaseService();
 
@@ -17,7 +14,6 @@ class HybridSuggestionUseCase {
     required List<InventoryIngredient> inventory,
     int limit = 15,
     double minMatchPercentage = 0.30,
-    bool useApi = false,
   }) async {
     final suggestions = <RecipeSuggestion>[];
     final seenNames = <String>{};
@@ -45,22 +41,6 @@ class HybridSuggestionUseCase {
           suggestions.add(_createSuggestion(recipe, match, inventory));
           seenNames.add(recipe.name.toLowerCase());
           if (suggestions.length >= limit) break;
-        }
-      }
-    }
-
-    // 3. Only use API if explicitly requested
-    if (useApi && suggestions.length < limit) {
-      final remainingSlots = limit - suggestions.length;
-      final keyIngredient =
-          inventory.isNotEmpty ? inventory.first.name : 'chicken';
-      final apiRecipes = await apiService.searchByIngredient(keyIngredient);
-      for (final recipe in apiRecipes.take(remainingSlots)) {
-        if (seenNames.contains(recipe.name.toLowerCase())) continue;
-        final match = _calculateMatch(recipe, inventory);
-        if (match >= minMatchPercentage) {
-          suggestions.add(_createSuggestion(recipe, match, inventory));
-          seenNames.add(recipe.name.toLowerCase());
         }
       }
     }

@@ -171,13 +171,12 @@ class _SectionTitle extends StatelessWidget {
             style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
         const Spacer(),
         if (trailing != null)
-          GestureDetector(
-            onTap: () {},
-            child: Text(trailing!,
-                style: const TextStyle(
-                  color: Colors.grey,
-                  fontSize: 12,
-                )),
+          Text(
+            trailing!,
+            style: const TextStyle(
+              color: Colors.grey,
+              fontSize: 12,
+            ),
           ),
       ],
     );

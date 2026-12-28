@@ -98,7 +98,13 @@ class FoodCoachNotifier extends Notifier<FoodCoachState> {
     MealMacros? recipeBaseMacros,
   }) async {
     final hasPhoto = photoPath != null && photoPath.isNotEmpty;
-    if (state.currentIngredients.isEmpty && !hasPhoto) return;
+    if (state.currentIngredients.isEmpty && !hasPhoto) {
+      state = state.copyWith(
+        error:
+            'Agrega al menos un ingrediente o toma una foto para evaluar tu comida.',
+      );
+      return;
+    }
     state = state.copyWith(isEvaluating: true, error: null);
     try {
       final eval = await _repo.evaluateMeal(
@@ -145,6 +151,7 @@ class FoodCoachNotifier extends Notifier<FoodCoachState> {
 /// Contador diario de vasos de agua (persistido por fecha en SharedPreferences).
 class DailyWaterNotifier extends Notifier<int> {
   bool _loaded = false;
+  bool _userModified = false;
   Future<void>? _loadFuture;
 
   static String _todayKey() {
@@ -155,6 +162,7 @@ class DailyWaterNotifier extends Notifier<int> {
   @override
   int build() {
     _loaded = false;
+    _userModified = false;
     _loadFuture = null;
     Future.microtask(load);
     return 0;
@@ -166,9 +174,11 @@ class DailyWaterNotifier extends Notifier<int> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getInt(_todayKey()) ?? 0;
-      if (!_loaded) {
+      if (!_loaded && !_userModified) {
         _loaded = true;
         state = saved;
+      } else {
+        _loaded = true;
       }
     } catch (_) {
       _loaded = true;
@@ -177,6 +187,7 @@ class DailyWaterNotifier extends Notifier<int> {
 
   Future<void> setGlasses(int next) async {
     if (!_loaded) await load();
+    _userModified = true;
     final clamped = next.clamp(0, 20);
     state = clamped;
     try {

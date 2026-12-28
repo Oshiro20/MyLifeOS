@@ -638,6 +638,12 @@ class CocinaRepository implements ICocinaRepository {
   }
 
   @override
+  Future<void> deleteWeeklyMenuEntry(String id) async {
+    await (_db.delete(_db.weeklyMenuEntries)..where((t) => t.id.equals(id)))
+        .go();
+  }
+
+  @override
   Future<void> clearWeeklyMenu() async {
     await _db.delete(_db.weeklyMenuEntries).go();
   }

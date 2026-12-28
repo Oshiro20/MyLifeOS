@@ -1,5 +1,7 @@
-import 'dart:io';
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -19,8 +21,10 @@ class _PhysicalScannerScreenState extends ConsumerState<PhysicalScannerScreen> {
   final _heightController = TextEditingController();
   final _weightController = TextEditingController();
   File? _imageFile;
+  Uint8List? _imagePreviewBytes;
   bool _isAnalyzing = false;
   bool _estimateBodyFatForFoodCoach = true;
+  bool _consentGranted = false;
   String? _error;
 
   @override
@@ -29,6 +33,7 @@ class _PhysicalScannerScreenState extends ConsumerState<PhysicalScannerScreen> {
     // Pre-poblar campos desde Armario o el Perfil Corporal compartido
     final profile = ref.read(armarioProvider).userProfile;
     final bodyProfile = ref.read(bodyProfileProvider);
+    _consentGranted = profile?.consentGranted ?? false;
     _heightController.text = profile?.height ??
         (bodyProfile.heightCm != null ? bodyProfile.heightCm!.round().toString() : '');
     _weightController.text = profile?.weight ??
@@ -37,8 +42,23 @@ class _PhysicalScannerScreenState extends ConsumerState<PhysicalScannerScreen> {
             : '');
   }
 
+  Future<void> _cleanupTempPhoto([File? file]) async {
+    final target = file ?? _imageFile;
+    if (target == null) return;
+    try {
+      if (await target.exists()) {
+        await target.delete();
+      }
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
+    final pendingFile = _imageFile;
+    _imageFile = null;
+    if (pendingFile != null) {
+      unawaited(_cleanupTempPhoto(pendingFile));
+    }
     _heightController.dispose();
     _weightController.dispose();
     super.dispose();
@@ -53,13 +73,22 @@ class _PhysicalScannerScreenState extends ConsumerState<PhysicalScannerScreen> {
       imageQuality: 85,
     );
     if (picked != null) {
+      final previous = _imageFile;
       final compressed = await ImageCompressionUtil.compressImage(
         originalFile: File(picked.path),
         subfolder: 'scanner',
       );
-      if (!mounted) return;
+      final bytes = await compressed.readAsBytes();
+      if (previous != null && previous.path != compressed.path) {
+        unawaited(_cleanupTempPhoto(previous));
+      }
+      if (!mounted) {
+        unawaited(_cleanupTempPhoto(compressed));
+        return;
+      }
       setState(() {
         _imageFile = compressed;
+        _imagePreviewBytes = bytes;
         _error = null;
       });
     }
@@ -69,6 +98,11 @@ class _PhysicalScannerScreenState extends ConsumerState<PhysicalScannerScreen> {
     if (_imageFile == null) {
       setState(() => _error =
           'Por favor, tómate una foto o selecciona una de la galería.');
+      return;
+    }
+    if (!_consentGranted) {
+      setState(() => _error =
+          'Debes aceptar el consentimiento de privacidad antes de analizar la foto.');
       return;
     }
     if (_heightController.text.isEmpty || _weightController.text.isEmpty) {
@@ -132,7 +166,7 @@ $exampleJson
         hairType: data['hair_type']?.toString(),
         height: _heightController.text.trim(),
         weight: _weightController.text.trim(),
-        consentGranted: true,
+        consentGranted: _consentGranted,
         updatedAt: DateTime.now(),
       );
 
@@ -180,6 +214,10 @@ $exampleJson
         _error = 'Error durante el análisis: $e';
       });
     } finally {
+      // Borrar la foto corporal temporal inmediatamente tras el análisis (privacidad P0)
+      final analyzedFile = _imageFile;
+      _imageFile = null;
+      await _cleanupTempPhoto(analyzedFile);
       if (mounted) setState(() => _isAnalyzing = false);
     }
   }
@@ -245,14 +283,14 @@ $exampleJson
                             .onSurface
                             .withValues(alpha: 0.24),
                         width: 2),
-                    image: _imageFile != null
+                    image: _imagePreviewBytes != null
                         ? DecorationImage(
-                            image: FileImage(_imageFile!),
+                            image: MemoryImage(_imagePreviewBytes!),
                             fit: BoxFit.cover,
                           )
                         : null,
                   ),
-                  child: _imageFile == null
+                  child: _imagePreviewBytes == null
                       ? Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -309,9 +347,33 @@ $exampleJson
                 ),
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
+            CheckboxListTile(
+              value: _consentGranted,
+              onChanged: _isAnalyzing
+                  ? null
+                  : (v) => setState(() => _consentGranted = v == true),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              activeColor: const Color(0xFF00C896),
+              title: const Text(
+                'Acepto enviar esta foto temporalmente a la IA para estimar mi perfil',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                'La foto se elimina de tu dispositivo al terminar el análisis y no se guarda en backups. El resultado es orientativo y no constituye consejo médico.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.65),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
             ElevatedButton(
-              onPressed: _isAnalyzing ? null : _analyze,
+              onPressed: (_isAnalyzing || !_consentGranted) ? null : _analyze,
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF00C896),
                 padding: const EdgeInsets.symmetric(vertical: 16),

@@ -83,60 +83,90 @@ class RecipeImportNotifier extends Notifier<RecipeImportState> {
     errorMessage = null;
 
     try {
-      final tikTokService = ref.read(tikTokServiceProvider);
-      final info = await tikTokService.getTikTokVideoInfo(cleanUrl);
+      final remoteCfg = await WalletCloudService.fetchRemoteConfig();
+      if (!remoteCfg.tiktokImportEnabled) {
+        errorMessage =
+            'La importación automática de videos está desactivada temporalmente. Puedes pegar el texto de la receta manualmente.';
+        state = RecipeImportState.error;
+        return;
+      }
 
-      String? videoUrl;
-      String? videoCaption = TikTokService.extractCaptionFromInfo(info);
+      final tikTokService = ref.read(tikTokServiceProvider);
+      final proxyRes = await WalletCloudService.importRecipeUrl(cleanUrl);
+
       final sharedCaption = TikTokService.extractSharedCaption(rawInput);
       final combinedCaption = [
         if (sharedCaption.isNotEmpty) sharedCaption,
-        if (videoCaption != null && videoCaption.isNotEmpty) videoCaption,
+        if (proxyRes.caption != null && proxyRes.caption!.isNotEmpty)
+          proxyRes.caption!,
       ].join('\n').trim();
 
-      if (info != null) {
-        if (info.containsKey('data') && info['data'] is Map) {
-          final data = info['data'] as Map<String, dynamic>;
-          videoUrl = data['video_link_nwm'] ??
-              data['play'] ??
-              data['wmplay'] ??
-              data['hdplay'] ??
-              data['url'];
-        }
-        videoUrl ??= info['url'] as String?;
-        videoUrl ??= info['video_link_nwm'] ??
-            info['play'] ??
-            info['wmplay'] ??
-            info['hdplay'];
-      }
-      if (videoUrl != null && videoUrl.startsWith('/')) {
-        videoUrl = 'https://www.tikwm.com$videoUrl';
-      }
-
       bool importedFromDownloadedVideo = false;
-      if (videoUrl != null && videoUrl.isNotEmpty) {
-        currentStatusMessage = 'Descargando video...';
-        final tempFile = File(
-            '${(await getTemporaryDirectory()).path}/tiktok_${DateTime.now().millisecondsSinceEpoch}.mp4');
+      final videoUrl = proxyRes.videoUrl;
+      final allowedHost = proxyRes.allowedHost?.toLowerCase();
+      if (proxyRes.success &&
+          videoUrl != null &&
+          videoUrl.isNotEmpty &&
+          allowedHost != null &&
+          allowedHost.isNotEmpty) {
+        final parsedUri = Uri.tryParse(videoUrl);
+        final isAllowedHttps = parsedUri != null &&
+            parsedUri.scheme == 'https' &&
+            parsedUri.host.toLowerCase() == allowedHost;
+        if (isAllowedHttps) {
+          currentStatusMessage = 'Descargando video...';
+          final tempFile = File(
+              '${(await getTemporaryDirectory()).path}/tiktok_${DateTime.now().millisecondsSinceEpoch}.mp4');
+          const maxBytes = 50 * 1024 * 1024; // Tope duro 50 MB en streaming
 
-        try {
-          final response = await http
-              .get(Uri.parse(videoUrl))
-              .timeout(const Duration(seconds: 45));
-          if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-            await tempFile.writeAsBytes(response.bodyBytes);
-            await importFromVideoFile(
-              tempFile.path,
-              sourceUrl: cleanUrl,
-              textContext: combinedCaption.isNotEmpty ? combinedCaption : null,
-            );
-            importedFromDownloadedVideo = state == RecipeImportState.success;
+          final client = http.Client();
+          try {
+            final req = http.Request('GET', parsedUri)
+              ..followRedirects = false;
+            final streamed =
+                await client.send(req).timeout(const Duration(seconds: 45));
+            final contentLength = streamed.contentLength;
+            if (contentLength != null && contentLength > maxBytes) {
+              throw Exception(
+                'El video supera el límite permitido de 50 MB.',
+              );
+            }
+            if (streamed.statusCode == 200) {
+              final sink = tempFile.openWrite();
+              int received = 0;
+              try {
+                await for (final chunk in streamed.stream
+                    .timeout(const Duration(seconds: 45))) {
+                  received += chunk.length;
+                  if (received > maxBytes) {
+                    throw Exception(
+                      'El video supera el límite permitido de 50 MB.',
+                    );
+                  }
+                  sink.add(chunk);
+                }
+              } finally {
+                await sink.flush();
+                await sink.close();
+              }
+              if (received > 0) {
+                await importFromVideoFile(
+                  tempFile.path,
+                  sourceUrl: cleanUrl,
+                  textContext:
+                      combinedCaption.isNotEmpty ? combinedCaption : null,
+                );
+                importedFromDownloadedVideo =
+                    state == RecipeImportState.success;
+              }
+            }
+          } catch (e) {
+            debugPrint(
+                '⚠️ Fallo descargando MP4 por streaming, probando metadatos: $e');
+          } finally {
+            client.close();
+            if (tempFile.existsSync()) tempFile.deleteSync();
           }
-        } catch (e) {
-          debugPrint(
-              '⚠️ Fallo descargando MP4 de TikTok, probando metadatos: $e');
-        } finally {
-          if (tempFile.existsSync()) tempFile.deleteSync();
         }
       }
 
@@ -427,12 +457,7 @@ final extractRecipeUseCaseProvider = Provider<ExtractRecipeUseCase>((ref) {
 });
 
 final tikTokServiceProvider = Provider<TikTokService>((ref) {
-  const apiKey = String.fromEnvironment('TIKTOK_API_KEY');
-  if (apiKey.isEmpty) {
-    debugPrint(
-        'ℹ️ TIKTOK_API_KEY no configurada (usando extracción alternativa).');
-  }
-  return TikTokService(apiKey);
+  return TikTokService('');
 });
 
 final recipeImportProvider =

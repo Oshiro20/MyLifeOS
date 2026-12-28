@@ -1698,6 +1698,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
     );
     if (displayCtrl.text == 'Usuario') displayCtrl.clear();
     final emailCtrl = TextEditingController();
+    final inviteCtrl = TextEditingController();
     bool obscure = true;
     bool submitting = false;
     String? errorMsg;
@@ -1769,6 +1770,16 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                       prefixIcon: Icon(Icons.email_outlined),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: inviteCtrl,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Código de invitación (beta)',
+                      hintText: 'Ej: BETA-XXXX-XXXX',
+                      prefixIcon: Icon(Icons.confirmation_number_outlined),
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 10),
                 TextField(
@@ -1776,7 +1787,9 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                   obscureText: obscure,
                   decoration: InputDecoration(
                     labelText: 'Contraseña',
-                    hintText: 'Mínimo 6 caracteres',
+                    hintText: isRegister
+                        ? 'Mínimo 8 caracteres'
+                        : 'Tu contraseña',
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
                       icon: Icon(
@@ -1837,10 +1850,11 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                   : () async {
                       final u = userCtrl.text.trim();
                       final p = passCtrl.text;
-                      if (u.length < 3 || p.length < 6) {
+                      final minPass = isRegister ? 8 : 6;
+                      if (u.length < 3 || p.length < minPass) {
                         setDialogState(() {
                           errorMsg =
-                              'Usuario mínimo 3 caracteres y contraseña mínimo 6.';
+                              'Usuario mínimo 3 caracteres y contraseña mínimo $minPass.';
                         });
                         return;
                       }
@@ -1858,6 +1872,9 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                         email: emailCtrl.text.trim().isEmpty
                             ? null
                             : emailCtrl.text.trim(),
+                        inviteCode: inviteCtrl.text.trim().isEmpty
+                            ? null
+                            : inviteCtrl.text.trim().toUpperCase(),
                       );
                       if (!ctx.mounted) return;
                       if (res.success) {
@@ -2176,6 +2193,85 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                       label: Text(_cloudHasRecoveryKey
                           ? 'Regenerar clave de recuperación'
                           : 'Generar clave de recuperación ahora'),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Divider(),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              setDialogState(() {
+                                saving = true;
+                                errorMsg = null;
+                              });
+                              final res =
+                                  await WalletCloudService.logoutAllSessions();
+                              if (!ctx.mounted) return;
+                              setDialogState(() => saving = false);
+                              if (res.success) {
+                                Navigator.pop(ctx);
+                                _snack('✅ ${res.message}');
+                              } else {
+                                setDialogState(() => errorMsg = res.message);
+                              }
+                            },
+                      icon: const Icon(Icons.devices_other, size: 17),
+                      label: const Text('Cerrar todas las demás sesiones'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.redAccent,
+                        side: const BorderSide(color: Colors.redAccent),
+                      ),
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              if (regenPwdCtrl.text.isEmpty) {
+                                setDialogState(() {
+                                  errorMsg =
+                                      'Escribe tu contraseña actual arriba para eliminar la cuenta.';
+                                });
+                                return;
+                              }
+                              final ok = await _showConfirmDialog(
+                                ctx,
+                                title: 'Eliminar cuenta en la nube',
+                                message:
+                                    'Esta acción eliminará permanentemente tu cuenta del ecosistema, tus backups en la nube y tus datos sincronizados. No se puede deshacer.',
+                                confirmLabel: 'Eliminar cuenta',
+                                confirmColor: Colors.red,
+                                isDestructive: true,
+                              );
+                              if (!ok || !ctx.mounted) return;
+                              setDialogState(() {
+                                saving = true;
+                                errorMsg = null;
+                              });
+                              final res =
+                                  await WalletCloudService.deleteAccount(
+                                currentPassword: regenPwdCtrl.text,
+                              );
+                              if (!ctx.mounted) return;
+                              setDialogState(() => saving = false);
+                              if (res.success) {
+                                await _loadState();
+                                if (!ctx.mounted) return;
+                                Navigator.pop(ctx);
+                                _snack('✅ ${res.message}');
+                              } else {
+                                setDialogState(() => errorMsg = res.message);
+                              }
+                            },
+                      icon: const Icon(Icons.delete_forever, size: 17),
+                      label: const Text('Eliminar cuenta de la nube'),
                     ),
                   ),
                   if (errorMsg != null) ...[
@@ -3180,6 +3276,25 @@ Future<void> _confirmDeleteAllFinal(BuildContext context, WidgetRef ref) async {
       final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
       await ref.read(secureStorageProvider).deleteAll();
+      // Borrar también fotos locales (media, scanner, backups automáticos, caché)
+      try {
+        final docDir = await getApplicationDocumentsDirectory();
+        for (final sub in ['media', 'scanner', 'auto_backups', 'compressed']) {
+          final dir = Directory('${docDir.path}/$sub');
+          if (await dir.exists()) {
+            await dir.delete(recursive: true);
+          }
+        }
+        final tempDir = await getTemporaryDirectory();
+        if (await tempDir.exists()) {
+          await for (final entity
+              in tempDir.list(recursive: false, followLinks: false)) {
+            try {
+              await entity.delete(recursive: true);
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
       await ref.read(userDisplayNameProvider.notifier).reset();
       ref.invalidate(themeModeProvider);
       await ref.read(backupProvider.notifier).refreshInfo();

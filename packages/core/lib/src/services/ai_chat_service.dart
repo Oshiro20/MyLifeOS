@@ -149,28 +149,16 @@ class AiChatNotifier extends Notifier<List<AiChatMessage>> {
             })
         .toList();
 
-    final apiKey = _gemini.apiKey;
-    if (apiKey.isNotEmpty) {
-      try {
-        final directText = await GeminiService.callGeminiDirectRest(
-          apiKey: apiKey,
-          systemPrompt: systemText,
-          userMessage: userMessage,
-          history: historyPayload,
-        );
-        if (directText != null && directText.isNotEmpty) {
-          return directText;
-        }
-      } catch (e) {
-        debugPrint('[AiChat] Direct Gemini error, trying Render proxy: $e');
-      }
-    }
-
-    return WalletCloudService.generateAI(
+    final responseText = await WalletCloudService.generateAI(
       systemPrompt: systemText,
       userMessage: userMessage,
       history: historyPayload,
     );
+    if (responseText != null && responseText.isNotEmpty) {
+      return responseText;
+    }
+    return WalletCloudService.lastAiErrorMessage ??
+        'No pude conectar con la IA en este momento.';
   }
 
   String _systemWithContext({String? walletContext, String? outfitContext}) {

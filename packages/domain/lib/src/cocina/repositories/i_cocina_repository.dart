@@ -40,5 +40,6 @@ abstract interface class ICocinaRepository {
   // ── Menú Semanal ────────────────────────────────────────────────────────────
   Future<List<WeeklyMenuEntry>> getWeeklyMenu();
   Future<void> saveWeeklyMenuEntry(WeeklyMenuEntry entry);
+  Future<void> deleteWeeklyMenuEntry(String id);
   Future<void> clearWeeklyMenu();
 }

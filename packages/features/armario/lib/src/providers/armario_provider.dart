@@ -1,6 +1,7 @@
+import 'dart:convert' as dart_convert;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:domain/domain.dart';
-import 'dart:convert' as dart_convert;
+import 'package:shared_preferences/shared_preferences.dart';
 
 // ── State ─────────────────────────────────────────────────────────────────────
 class ArmarioState {
@@ -202,6 +203,7 @@ class ArmarioNotifier extends Notifier<ArmarioState> {
               g
         ],
       );
+      await _refreshSuggestions();
     } catch (e) {
       state = state.copyWith(error: e.toString());
     }
@@ -218,13 +220,19 @@ class ArmarioNotifier extends Notifier<ArmarioState> {
   }
 
   Future<void> deleteProfile() async {
-    await _repo.deleteUserProfile();
-    state = ArmarioState(
-      garments: state.garments,
-      outfits: state.outfits,
-      suggestions: state.suggestions,
-      ootd: state.ootd,
-    );
+    try {
+      await _repo.deleteUserProfile();
+      state = ArmarioState(
+        garments: state.garments,
+        outfits: state.outfits,
+        suggestions: state.suggestions,
+        ootd: state.ootd,
+        isLoading: state.isLoading,
+        isLoadingOotd: state.isLoadingOotd,
+      );
+    } catch (e) {
+      state = state.copyWith(error: 'Error al eliminar perfil: $e');
+    }
   }
 
   Future<void> _refreshSuggestions() async {
@@ -232,8 +240,28 @@ class ArmarioNotifier extends Notifier<ArmarioState> {
     state = state.copyWith(suggestions: s);
   }
 
+  static const _ootdCachePrefKey = 'armario_ootd_daily_cache_v1';
+
+  String _ootdCacheKey(
+    String weatherContext,
+    List<WardrobeGarment> cleanGarments,
+  ) {
+    final now = DateTime.now();
+    final dateStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final weatherBucket = weatherContext.trim().toLowerCase().replaceAll(
+          RegExp(r'\s+'),
+          ' ',
+        );
+    final ids = cleanGarments.map((g) => g.id).toList()..sort();
+    return '$dateStr|$weatherBucket|${ids.join(',')}';
+  }
+
   Future<void> generateOutfitOfTheDay(
-      dynamic aiService, String weatherContext) async {
+    dynamic aiService,
+    String weatherContext, {
+    bool forceRefresh = false,
+  }) async {
     state = state.copyWith(isLoadingOotd: true, error: null);
     try {
       final cleanGarments = state.garments.where((g) => g.isClean).toList();
@@ -243,6 +271,42 @@ class ArmarioNotifier extends Notifier<ArmarioState> {
             ootd: null,
             error: 'No hay prendas limpias para sugerir un outfit.');
         return;
+      }
+
+      WardrobeGarment? findById(dynamic id) {
+        if (id == null) return null;
+        for (final g in cleanGarments) {
+          if (g.id == id.toString()) return g;
+        }
+        return null;
+      }
+
+      final cacheKey = _ootdCacheKey(weatherContext, cleanGarments);
+      if (!forceRefresh) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final rawCached = prefs.getString(_ootdCachePrefKey);
+          if (rawCached != null && rawCached.isNotEmpty) {
+            final cached = dart_convert.jsonDecode(rawCached);
+            if (cached is Map<String, dynamic> &&
+                cached['cacheKey'] == cacheKey) {
+              final topData = findById(cached['top_id']);
+              final bottomData = findById(cached['bottom_id']);
+              final shoesData = findById(cached['shoes_id']);
+              final validDress =
+                  topData != null && topData.type == GarmentType.dress;
+              if (topData != null && (bottomData != null || validDress)) {
+                state = state.copyWith(isLoadingOotd: false, ootd: {
+                  'top': topData,
+                  'bottom': bottomData,
+                  'shoes': shoesData,
+                  'explanation': cached['explanation'],
+                });
+                return;
+              }
+            }
+          }
+        } catch (_) {}
       }
 
       final garmentsPayload = cleanGarments
@@ -280,14 +344,6 @@ class ArmarioNotifier extends Notifier<ArmarioState> {
       final shoesId = decoded['shoes_id'];
       final explanation = decoded['explanation'];
 
-      WardrobeGarment? findById(dynamic id) {
-        if (id == null) return null;
-        for (final g in cleanGarments) {
-          if (g.id == id.toString()) return g;
-        }
-        return null;
-      }
-
       final topData = findById(topId);
       final bottomData = findById(bottomId);
       final shoesData = findById(shoesId);
@@ -295,6 +351,19 @@ class ArmarioNotifier extends Notifier<ArmarioState> {
       final validDress =
           topData != null && topData.type == GarmentType.dress;
       if (topData != null && (bottomData != null || validDress)) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+            _ootdCachePrefKey,
+            dart_convert.jsonEncode({
+              'cacheKey': cacheKey,
+              'top_id': topData.id,
+              'bottom_id': bottomData?.id,
+              'shoes_id': shoesData?.id,
+              'explanation': explanation,
+            }),
+          );
+        } catch (_) {}
         state = state.copyWith(isLoadingOotd: false, ootd: {
           'top': topData,
           'bottom': bottomData,

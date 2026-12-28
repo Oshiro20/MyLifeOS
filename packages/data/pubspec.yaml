@@ -24,7 +24,6 @@ dependencies:
     path: ../domain
   core:
     path: ../core
-  supabase_flutter: ^2.12.0
 
 dev_dependencies:
   flutter_test:

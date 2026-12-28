@@ -8,4 +8,3 @@ export 'src/repositories/cocina_repository_impl.dart';
 export 'src/repositories/armario_repository_impl.dart';
 export 'src/repositories/foodcoach_repository_impl.dart';
 export 'src/services/ingredient_detector.dart';
-export 'src/sync/supabase_sync_service.dart';

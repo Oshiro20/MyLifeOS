@@ -248,7 +248,10 @@ class BackupService {
           final rel = p
               .relative(entity.path, from: docsDir.path)
               .replaceAll('\\', '/');
-          if (rel.startsWith('auto_backups/') || rel.contains('..')) continue;
+          if (rel.startsWith('auto_backups/') ||
+              rel.startsWith('scanner/') ||
+              rel.startsWith('compressed/') ||
+              rel.contains('..')) continue;
           final stat = await entity.stat();
           if (stat.size <= 0) continue;
           photoEntries.add((rel: rel, file: entity, size: stat.size));
@@ -368,7 +371,10 @@ class BackupService {
         final name = entry.name.replaceAll('\\', '/');
         if (!name.startsWith('photos/')) continue;
         final rel = name.substring('photos/'.length);
-        if (rel.isEmpty || rel.contains('..') || rel.startsWith('/')) continue;
+        if (rel.isEmpty ||
+            rel.contains('..') ||
+            rel.startsWith('/') ||
+            rel.startsWith('scanner/')) continue;
         final outFile = File(p.join(docsDir.path, rel));
         await outFile.parent.create(recursive: true);
         await outFile.writeAsBytes(entry.content as List<int>, flush: true);

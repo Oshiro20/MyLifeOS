@@ -1,5 +1,6 @@
 import java.util.Properties
 import java.io.FileInputStream
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -68,11 +69,21 @@ android {
 
     buildTypes {
         release {
+            if (!keystorePropertiesFile.exists()) {
+                val isReleaseTask = gradle.startParameter.taskNames.any {
+                    it.contains("Release", ignoreCase = true)
+                }
+                if (isReleaseTask) {
+                    throw GradleException(
+                        "Falta apps/mobile/android/key.properties para firmar MyLifeOS en modo release. " +
+                        "Se bloqueó el fallback a debug para evitar romper actualizaciones OTA."
+                    )
+                }
+            }
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
-                // Fallback a debug keys si no hay keystore configurado
-                signingConfigs.getByName("debug")
+                null
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

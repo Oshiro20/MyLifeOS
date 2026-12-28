@@ -70,35 +70,18 @@ jobs:
             echo "Sin MYLIFEOS_GOOGLE_SERVICES_JSON_BASE64: compilando sin FCM (WorkManager 2h activo)."
           fi
 
-      # ── Preparar defines de entorno (.env temporal de compilación) ───────
-      - name: Prepare Dart Defines
-        env:
-          TIKTOK_API_KEY: ${{ secrets.TIKTOK_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: |
-          : > .env.build
-          [ -n "$TIKTOK_API_KEY" ] && printf "TIKTOK_API_KEY=%s\n" "$TIKTOK_API_KEY" >> .env.build || true
-          [ -n "$GEMINI_API_KEY" ] && printf "GEMINI_API_KEY=%s\n" "$GEMINI_API_KEY" >> .env.build || true
-          [ -n "$SUPABASE_URL" ] && printf "SUPABASE_URL=%s\n" "$SUPABASE_URL" >> .env.build || true
-          [ -n "$SUPABASE_ANON_KEY" ] && printf "SUPABASE_ANON_KEY=%s\n" "$SUPABASE_ANON_KEY" >> .env.build || true
-
-      # ── Build APK release universal ──────────────────────────────────────
+      # ── Build APK release universal (sin claves de IA/TikTok embebidas) ──
       - name: Build APK
-        run: flutter build apk --release --dart-define-from-file=../../.env.build
+        run: flutter build apk --release
         working-directory: apps/mobile
 
-      - name: Cleanup env defines
-        if: always()
-        run: rm -f .env.build
-
-      # ── Renombrar APK universal con versión ──────────────────────────────
-      - name: Rename APK
+      # ── Renombrar APK universal con versión y generar SHA-256 ────────────
+      - name: Rename APK and generate SHA-256
         run: |
           VERSION=${{ steps.version.outputs.VERSION }}
           cd apps/mobile/build/app/outputs/flutter-apk
           mv app-release.apk MyLifeOS-${VERSION}.apk
+          sha256sum MyLifeOS-${VERSION}.apk > MyLifeOS-${VERSION}.apk.sha256
 
       # ── Crear Release con APK adjunto ────────────────────────────────────
       - name: Create GitHub Release
@@ -119,6 +102,7 @@ jobs:
             > Los usuarios con la app instalada recibirán una actualización automática (OTA).
           files: |
             apps/mobile/build/app/outputs/flutter-apk/MyLifeOS-${{ steps.version.outputs.VERSION }}.apk
+            apps/mobile/build/app/outputs/flutter-apk/MyLifeOS-${{ steps.version.outputs.VERSION }}.apk.sha256
           draft: false
           prerelease: false
 

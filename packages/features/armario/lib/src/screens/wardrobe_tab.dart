@@ -288,7 +288,7 @@ class _GarmentCard extends StatelessWidget {
           child: Stack(
             children: [
               if (garment.imageAssetId != null &&
-                  File(garment.imageAssetId!).existsSync())
+                  garment.imageAssetId!.isNotEmpty)
                 Positioned.fill(
                   child: ClipRRect(
                     borderRadius:
@@ -296,25 +296,33 @@ class _GarmentCard extends StatelessWidget {
                     child: Image.file(
                       File(garment.imageAssetId!),
                       fit: BoxFit.cover,
+                      cacheWidth: 400,
+                      errorBuilder: (_, __, ___) => Center(
+                        child: Text(emoji, style: const TextStyle(fontSize: 40)),
+                      ),
                     ),
                   ),
                 )
               else
                 Center(child: Text(emoji, style: const TextStyle(fontSize: 40))),
               if (garment.imageDetailsPath != null &&
-                  File(garment.imageDetailsPath!).existsSync())
+                  garment.imageDetailsPath!.isNotEmpty)
                 Positioned(
                   top: 8,
                   right: 8,
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white24, width: 2),
-                      image: DecorationImage(
-                        image: FileImage(File(garment.imageDetailsPath!)),
+                  child: ClipOval(
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white24, width: 2),
+                      ),
+                      child: Image.file(
+                        File(garment.imageDetailsPath!),
                         fit: BoxFit.cover,
+                        cacheWidth: 120,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                       ),
                     ),
                   ),

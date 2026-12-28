@@ -733,9 +733,9 @@ Devuelve SOLO JSON válido (sin markdown):
         ),
       );
       final exp = WalletPantryBridgeService.expandMultipack(
-        f.item.name,
-        quantity: f.item.quantity,
-        unit: f.item.unit,
+        f.newName,
+        quantity: f.newQuantity,
+        unit: f.newUnit,
       );
       if (exp.gramsPerUnit != null && exp.gramsPerUnit! > 0) {
         await ref
@@ -1017,14 +1017,12 @@ final hybridSuggestionsProvider =
 
   final useCase = HybridSuggestionUseCase(
     repository: repo,
-    apiService: TheMealDBService(),
   );
 
   return useCase.execute(
     inventory: invState.ingredients,
     limit: 15,
     minMatchPercentage: 0.30,
-    useApi: false,
   );
 });
 
@@ -1062,13 +1060,7 @@ class WeeklyMenuNotifier extends Notifier<WeeklyMenuState> {
   }
 
   Future<void> clearSlot(WeeklyMenuEntry entry) async {
-    await _repo.saveWeeklyMenuEntry(WeeklyMenuEntry(
-      id: entry.id,
-      dayOfWeek: entry.dayOfWeek,
-      mealType: entry.mealType,
-      recipeId: '',
-      isCustom: true,
-    ));
+    await _repo.deleteWeeklyMenuEntry(entry.id);
     await load();
   }
 

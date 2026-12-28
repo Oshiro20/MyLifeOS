@@ -8,6 +8,46 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+class RemoteBetaConfig {
+  final bool aiEnabled;
+  final bool tiktokImportEnabled;
+  final bool cloudPhotosEnabled;
+  final bool registrationOpen;
+  final bool inviteOnly;
+  final String minMyLifeOSVersion;
+  final String minWalletAIVersion;
+  final String? notice;
+
+  const RemoteBetaConfig({
+    this.aiEnabled = true,
+    this.tiktokImportEnabled = true,
+    this.cloudPhotosEnabled = false,
+    this.registrationOpen = true,
+    this.inviteOnly = false,
+    this.minMyLifeOSVersion = '3.14.2',
+    this.minWalletAIVersion = '1.8.3',
+    this.notice,
+  });
+
+  factory RemoteBetaConfig.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const RemoteBetaConfig();
+    return RemoteBetaConfig(
+      aiEnabled: json['aiEnabled'] != false,
+      tiktokImportEnabled: json['tiktokImportEnabled'] != false,
+      cloudPhotosEnabled: json['cloudPhotosEnabled'] == true,
+      registrationOpen: json['registrationOpen'] != false,
+      inviteOnly: json['inviteOnly'] == true,
+      minMyLifeOSVersion:
+          (json['minMyLifeOSVersion'] ?? '3.14.2').toString().trim(),
+      minWalletAIVersion:
+          (json['minWalletAIVersion'] ?? '1.8.3').toString().trim(),
+      notice: json['notice']?.toString().trim().isNotEmpty == true
+          ? json['notice'].toString().trim()
+          : null,
+    );
+  }
+}
+
 class MyLifeOSCloudBackupMeta {
   final bool exists;
   final String? deviceId;
@@ -74,6 +114,12 @@ class WalletCloudService {
   static const _lastCloudContentChecksumPrefKey =
       'mylifeos_cloud_backup_content_checksum';
   static const _cfCooldownUntilPrefKey = 'mylifeos_cf_cooldown_until';
+  static const _remoteConfigCachePrefKey = 'mylifeos_remote_config_json';
+  static const _remoteConfigFetchedAtPrefKey =
+      'mylifeos_remote_config_fetched_at';
+
+  static String? _lastAiErrorMessage;
+  static String? get lastAiErrorMessage => _lastAiErrorMessage;
 
   static const _cfChallengeMessage =
       'La nube está aplicando protección antiabuso. Espera unos minutos antes de reintentar.';
@@ -432,6 +478,7 @@ class WalletCloudService {
     bool isRegister = false,
     String? displayName,
     String? email,
+    String? inviteCode,
   }) async {
     try {
       final baseUrl = await getBaseUrl();
@@ -449,6 +496,10 @@ class WalletCloudService {
                 'displayName': displayName.trim(),
               if (isRegister && email != null && email.trim().isNotEmpty)
                 'email': email.trim(),
+              if (isRegister &&
+                  inviteCode != null &&
+                  inviteCode.trim().isNotEmpty)
+                'inviteCode': inviteCode.trim().toUpperCase(),
             }),
           )
           .timeout(const Duration(seconds: 35));
@@ -657,6 +708,10 @@ class WalletCloudService {
           .timeout(const Duration(seconds: 30));
       final body = _tryDecodeMap(response.bodyBytes);
       if (response.statusCode == 200) {
+        final newToken = body?['token'] as String?;
+        if (newToken != null && newToken.isNotEmpty) {
+          await _storage.write(key: _tokenKey, value: newToken);
+        }
         return (
           success: true,
           message: (body?['message'] ?? 'Contraseña actualizada').toString(),
@@ -664,10 +719,287 @@ class WalletCloudService {
       }
       return (
         success: false,
-        message: _friendlyErrorMessage(response.statusCode, body),
+        message: _friendlyErrorMessage(
+          response.statusCode,
+          body,
+          response: response,
+        ),
       );
     } catch (e) {
       return (success: false, message: 'Error cambiando contraseña: $e');
+    }
+  }
+
+  /// Cierra todas las demás sesiones activas manteniendo la sesión actual con nuevo JWT.
+  static Future<({bool success, String message})> logoutAllSessions() async {
+    final session = await getSession();
+    if (session.token == null || session.token!.isEmpty) {
+      return (success: false, message: 'Inicia sesión primero.');
+    }
+    try {
+      final baseUrl = await getBaseUrl();
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/auth/logout-all'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${session.token}',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
+      final body = _tryDecodeMap(response.bodyBytes);
+      if (response.statusCode == 401) {
+        await signOut();
+        return (success: false, message: 'Tu sesión expiró.');
+      }
+      if (response.statusCode == 200) {
+        final newToken = body?['token'] as String?;
+        if (newToken != null && newToken.isNotEmpty) {
+          await _storage.write(key: _tokenKey, value: newToken);
+        }
+        return (
+          success: true,
+          message: (body?['message'] ?? 'Demás sesiones cerradas.').toString(),
+        );
+      }
+      return (
+        success: false,
+        message: _friendlyErrorMessage(
+          response.statusCode,
+          body,
+          response: response,
+        ),
+      );
+    } catch (e) {
+      return (success: false, message: 'Error cerrando sesiones: $e');
+    }
+  }
+
+  /// Elimina permanentemente la cuenta y todos los datos en la nube (`DELETE /api/auth/account`).
+  static Future<({bool success, String message})> deleteAccount({
+    required String currentPassword,
+  }) async {
+    final session = await getSession();
+    if (session.token == null || session.token!.isEmpty) {
+      return (success: false, message: 'Inicia sesión primero.');
+    }
+    try {
+      final baseUrl = await getBaseUrl();
+      final response = await http
+          .delete(
+            Uri.parse('$baseUrl/auth/account'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${session.token}',
+            },
+            body: jsonEncode({'currentPassword': currentPassword}),
+          )
+          .timeout(const Duration(seconds: 30));
+      final body = _tryDecodeMap(response.bodyBytes);
+      if (response.statusCode == 200) {
+        await signOut();
+        return (
+          success: true,
+          message: (body?['message'] ?? 'Cuenta eliminada permanentemente.')
+              .toString(),
+        );
+      }
+      return (
+        success: false,
+        message: _friendlyErrorMessage(
+          response.statusCode,
+          body,
+          response: response,
+        ),
+      );
+    } catch (e) {
+      return (success: false, message: 'Error eliminando cuenta: $e');
+    }
+  }
+
+  /// Consulta `GET /api/config` con caché TTL de 10 minutos y defaults seguros offline.
+  static Future<RemoteBetaConfig> fetchRemoteConfig({
+    bool forceRefresh = false,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedJson = prefs.getString(_remoteConfigCachePrefKey);
+      final fetchedIso = prefs.getString(_remoteConfigFetchedAtPrefKey);
+      if (!forceRefresh && cachedJson != null && fetchedIso != null) {
+        final fetchedAt = DateTime.tryParse(fetchedIso);
+        if (fetchedAt != null &&
+            DateTime.now().difference(fetchedAt) <
+                const Duration(minutes: 10)) {
+          final decoded = jsonDecode(cachedJson);
+          if (decoded is Map<String, dynamic>) {
+            return RemoteBetaConfig.fromJson(decoded);
+          }
+        }
+      }
+
+      final cooldown = await getCloudflareCooldownRemaining();
+      if (cooldown == null) {
+        final baseUrl = await getBaseUrl();
+        final response = await http
+            .get(Uri.parse('$baseUrl/config'))
+            .timeout(const Duration(seconds: 12));
+        if (response.statusCode == 200) {
+          final body = _tryDecodeMap(response.bodyBytes);
+          if (body != null) {
+            await prefs.setString(_remoteConfigCachePrefKey, jsonEncode(body));
+            await prefs.setString(
+              _remoteConfigFetchedAtPrefKey,
+              DateTime.now().toIso8601String(),
+            );
+            return RemoteBetaConfig.fromJson(body);
+          }
+        }
+      }
+
+      if (cachedJson != null) {
+        final decoded = jsonDecode(cachedJson);
+        if (decoded is Map<String, dynamic>) {
+          return RemoteBetaConfig.fromJson(decoded);
+        }
+      }
+    } catch (_) {}
+    return const RemoteBetaConfig();
+  }
+
+  /// Envía feedback de beta al backend (`POST /api/feedback`) sin datos sensibles.
+  static Future<({bool success, String message})> sendBetaFeedback({
+    required String message,
+    required String appVersion,
+    String? deviceModel,
+  }) async {
+    final session = await getSession();
+    if (session.token == null || session.token!.isEmpty) {
+      return (
+        success: false,
+        message: 'Inicia sesión en tu Cuenta del Ecosistema para enviar feedback.',
+      );
+    }
+    try {
+      final baseUrl = await getBaseUrl();
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/feedback'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${session.token}',
+            },
+            body: jsonEncode({
+              'app': 'mylifeos',
+              'appVersion': appVersion,
+              if (deviceModel != null) 'deviceModel': deviceModel,
+              'message': message.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      final body = _tryDecodeMap(response.bodyBytes);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return (
+          success: true,
+          message: (body?['message'] ?? 'Gracias por tu reporte.').toString(),
+        );
+      }
+      return (
+        success: false,
+        message: _friendlyErrorMessage(
+          response.statusCode,
+          body,
+          response: response,
+        ),
+      );
+    } catch (e) {
+      return (success: false, message: 'Error enviando feedback: $e');
+    }
+  }
+
+  /// Resuelve un enlace de video de receta a través del proxy autenticado (`/api/cocina/import-url`).
+  static Future<
+      ({
+        bool success,
+        String? caption,
+        String? videoUrl,
+        String? allowedHost,
+        String? errorMessage,
+      })> importRecipeUrl(String url) async {
+    final session = await getSession();
+    if (session.token == null || session.token!.isEmpty) {
+      return (
+        success: false,
+        caption: null,
+        videoUrl: null,
+        allowedHost: null,
+        errorMessage:
+            'Inicia sesión en tu Cuenta del Ecosistema para importar videos automáticamente.',
+      );
+    }
+    final cooldown = await getCloudflareCooldownRemaining();
+    if (cooldown != null) {
+      return (
+        success: false,
+        caption: null,
+        videoUrl: null,
+        allowedHost: null,
+        errorMessage: formatCooldownMessage(cooldown),
+      );
+    }
+    try {
+      final baseUrl = await getBaseUrl();
+      final response = await _sendWithRetry(
+        () => http
+            .post(
+              Uri.parse('$baseUrl/cocina/import-url'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ${session.token}',
+              },
+              body: jsonEncode({'url': url}),
+            )
+            .timeout(const Duration(seconds: 30)),
+        maxRetries: 1,
+      );
+      if (response.statusCode == 401) {
+        await signOut();
+        return (
+          success: false,
+          caption: null,
+          videoUrl: null,
+          allowedHost: null,
+          errorMessage: 'Tu sesión expiró. Inicia sesión nuevamente.',
+        );
+      }
+      final body = _tryDecodeMap(response.bodyBytes);
+      if (response.statusCode == 200 && body != null) {
+        return (
+          success: true,
+          caption: body['caption'] as String?,
+          videoUrl: body['videoUrl'] as String?,
+          allowedHost: body['allowedHost'] as String?,
+          errorMessage: null,
+        );
+      }
+      return (
+        success: false,
+        caption: null,
+        videoUrl: null,
+        allowedHost: null,
+        errorMessage: _friendlyErrorMessage(
+          response.statusCode,
+          body,
+          response: response,
+        ),
+      );
+    } catch (e) {
+      return (
+        success: false,
+        caption: null,
+        videoUrl: null,
+        allowedHost: null,
+        errorMessage: 'Error consultando enlace de video: $e',
+      );
     }
   }
 
@@ -1277,7 +1609,7 @@ class WalletCloudService {
     }
   }
 
-  /// Proxy de IA vía Render (`/api/ai/generate`) con fallback automático.
+  /// Proxy de IA autenticado vía Render (`/api/ai/generate`) con control de cuotas.
   static Future<String?> generateAI({
     String? systemPrompt,
     required String userMessage,
@@ -1287,12 +1619,37 @@ class WalletCloudService {
     List<Map<String, String>>? mediaItems,
     List<Map<String, String>>? history,
   }) async {
+    _lastAiErrorMessage = null;
+    final session = await getSession();
+    if (session.token == null || session.token!.isEmpty) {
+      _lastAiErrorMessage =
+          'Inicia sesión en tu Cuenta del Ecosistema (Ajustes) para usar la IA.';
+      debugPrint('[WalletCloudService] generateAI omitido: sin sesión activa.');
+      return null;
+    }
+
+    final cooldown = await getCloudflareCooldownRemaining();
+    if (cooldown != null) {
+      _lastAiErrorMessage = formatCooldownMessage(cooldown);
+      return null;
+    }
+
+    final remoteCfg = await fetchRemoteConfig();
+    if (!remoteCfg.aiEnabled) {
+      _lastAiErrorMessage =
+          'La IA está temporalmente desactivada por mantenimiento.';
+      return null;
+    }
+
     try {
       final baseUrl = await getBaseUrl();
       final response = await http
           .post(
             Uri.parse('$baseUrl/ai/generate'),
-            headers: {'Content-Type': 'application/json'},
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ${session.token}',
+            },
             body: jsonEncode({
               if (systemPrompt != null) 'systemPrompt': systemPrompt,
               'userMessage': userMessage,
@@ -1306,8 +1663,21 @@ class WalletCloudService {
           )
           .timeout(const Duration(seconds: 60));
 
+      if (response.statusCode == 401) {
+        await signOut();
+        _lastAiErrorMessage =
+            'Tu sesión expiró. Inicia sesión nuevamente en Ajustes para usar la IA.';
+        return null;
+      }
+
+      if (_isCloudflareChallenge(response)) {
+        await _recordCloudflareCooldown(response);
+        _lastAiErrorMessage = _cfChallengeMessage;
+        return null;
+      }
+
+      final decoded = _tryDecodeMap(response.bodyBytes);
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        final decoded = _tryDecodeMap(response.bodyBytes);
         if (decoded == null) return null;
         final directText = decoded['text'] as String?;
         if (directText != null && directText.isNotEmpty) return directText;
@@ -1319,9 +1689,16 @@ class WalletCloudService {
           final content = msg?['content'] as String?;
           if (content != null && content.isNotEmpty) return content;
         }
+      } else {
+        _lastAiErrorMessage = _friendlyErrorMessage(
+          response.statusCode,
+          decoded,
+          response: response,
+        );
       }
       return null;
     } catch (e) {
+      _lastAiErrorMessage = 'No se pudo conectar con la IA en la nube.';
       debugPrint('[WalletCloudService] generateAI error: $e');
       return null;
     }
