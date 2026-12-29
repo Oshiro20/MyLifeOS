@@ -55,53 +55,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             fontSize: 24,
           ),
         ),
-        actions: [
-          IconButton(
-            icon: Icon(Icons.share_outlined,
-                color: isDark
-                    ? Colors.white70
-                    : const Color(0xFF4A7A65).withValues(alpha: 0.8)),
-            onPressed: () => _showShareAppSheet(context),
-            tooltip: 'Compartir app',
-          ),
-          IconButton(
-            icon: Icon(Icons.info_outline,
-                color: isDark
-                    ? Colors.white54
-                    : const Color(0xFF4A7A65).withValues(alpha: 0.6)),
-            onPressed: () => _showAboutDialog(context),
-            tooltip: 'Acerca de',
-          ),
-        ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          // ── Perfil y App Info ─────────────────────────────────────────────
+          // 1. Perfil y App Info
           _ProfileCard(isDark: isDark, appVersion: _appVersion),
           const SizedBox(height: 16),
 
-          // ── Apariencia ────────────────────────────────────────────────────
-          _AppearanceSection(ref: ref, isDark: isDark),
-          const SizedBox(height: 16),
-
-          // ── Notificaciones y Recordatorios ────────────────────────────────
-          _NotificationsSection(isDark: isDark),
-          const SizedBox(height: 16),
-
-          // ── Backup & Datos ────────────────────────────────────────────────
+          // 2. Cuenta y respaldo (priorizado antes de Notificaciones)
           _BackupSection(backup: backup, isDark: isDark),
           const SizedBox(height: 16),
 
-          // ── Módulos ───────────────────────────────────────────────────────
-          _ModulesSection(isDark: isDark),
+          // 3. Apariencia (Sistema · Claro · Oscuro)
+          _AppearanceSection(ref: ref, isDark: isDark),
           const SizedBox(height: 16),
 
-          // ── Preferencias Avanzadas ────────────────────────────────────────
+          // 4. Notificaciones y Recordatorios
+          _NotificationsSection(isDark: isDark),
+          const SizedBox(height: 16),
+
+          // 5. Almacenamiento
           _AdvancedSection(isDark: isDark),
+          const SizedBox(height: 16),
+
+          // 6. Ayuda y acerca de (consistente con WalletAI)
+          _HelpAndAboutSection(
+            isDark: isDark,
+            appVersion: _appVersion,
+            onShare: () => _showShareAppSheet(context),
+            onAbout: () => _showAboutDialog(context),
+          ),
           const SizedBox(height: 24),
 
-          // ── Zona de Peligro ──────────────────────────────────────────────
+          // 7. Zona de Peligro
           _DangerZone(context, ref),
         ],
       ),
@@ -465,21 +452,21 @@ class _AppearanceSection extends ConsumerWidget {
       child: Row(
         children: [
           _ThemeChip(
-            label: 'Claro',
-            icon: Icons.light_mode_outlined,
-            selected: current == ThemeMode.light,
-            isDark: isDark,
-            onTap: () =>
-                ref.read(themeModeProvider.notifier).setTheme(ThemeMode.light),
-          ),
-          const SizedBox(width: 8),
-          _ThemeChip(
             label: 'Sistema',
             icon: Icons.brightness_auto_outlined,
             selected: current == ThemeMode.system,
             isDark: isDark,
             onTap: () =>
                 ref.read(themeModeProvider.notifier).setTheme(ThemeMode.system),
+          ),
+          const SizedBox(width: 8),
+          _ThemeChip(
+            label: 'Claro',
+            icon: Icons.light_mode_outlined,
+            selected: current == ThemeMode.light,
+            isDark: isDark,
+            onTap: () =>
+                ref.read(themeModeProvider.notifier).setTheme(ThemeMode.light),
           ),
           const SizedBox(width: 8),
           _ThemeChip(
@@ -3099,141 +3086,7 @@ class _BackupActionTile extends StatelessWidget {
   }
 }
 
-// ── Modules Section ───────────────────────────────────────────────────────────
-
-class _ModulesSection extends StatelessWidget {
-  final bool isDark;
-  const _ModulesSection({required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    final dividerColor = isDark
-        ? Colors.white10
-        : const Color(0xFF00A37A).withValues(alpha: 0.12);
-    return _SectionCard(
-      isDark: isDark,
-      icon: Icons.apps_outlined,
-      title: 'Módulos',
-      child: Column(
-        children: [
-          _ModuleTile(
-            emoji: '💰',
-            icon: Icons.account_balance_wallet_outlined,
-            name: 'Finanzas',
-            description: 'WalletAI con análisis inteligente',
-            color: const Color(0xFFFFC107),
-            isDark: isDark,
-          ),
-          Divider(height: 1, color: dividerColor),
-          _ModuleTile(
-            emoji: '👗',
-            icon: Icons.checkroom_outlined,
-            name: 'Armario',
-            description: 'Gestión de prendas con IA',
-            color: const Color(0xFF29B6F6),
-            isDark: isDark,
-          ),
-          Divider(height: 1, color: dividerColor),
-          _ModuleTile(
-            emoji: '🍽️',
-            icon: Icons.soup_kitchen_outlined,
-            name: 'Cocina',
-            description: 'Despensa y recetas',
-            color: const Color(0xFFFF7043),
-            isDark: isDark,
-          ),
-          Divider(height: 1, color: dividerColor),
-          _ModuleTile(
-            emoji: '🥗',
-            icon: Icons.restaurant_outlined,
-            name: 'Food Coach',
-            description: 'Evaluación nutricional',
-            color: const Color(0xFFFF5252),
-            isDark: isDark,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ModuleTile extends StatelessWidget {
-  final String emoji;
-  final IconData icon;
-  final String name;
-  final String description;
-  final Color color;
-  final bool isDark;
-
-  const _ModuleTile({
-    required this.emoji,
-    required this.icon,
-    required this.name,
-    required this.description,
-    required this.color,
-    this.isDark = true,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Text(emoji, style: const TextStyle(fontSize: 20)),
-                Positioned(
-                  bottom: 2,
-                  right: 2,
-                  child: Icon(icon, size: 10, color: color),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  style: TextStyle(
-                    color: isDark ? Colors.white : const Color(0xFF0A1F16),
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  description,
-                  style: TextStyle(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.5)
-                        : const Color(0xFF4A7A65),
-                    fontSize: 11,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Icon(Icons.check_circle_outline,
-              color: Color(0xFF00C896), size: 18),
-        ],
-      ),
-    );
-  }
-}
-
-// ── Advanced Section ──────────────────────────────────────────────────────────
+// ── Storage Section ───────────────────────────────────────────────────────────
 
 class _AdvancedSection extends StatelessWidget {
   final bool isDark;
@@ -3243,16 +3096,69 @@ class _AdvancedSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final textColor = isDark ? Colors.white : const Color(0xFF0A1F16);
     final subtitleColor = isDark ? Colors.white54 : const Color(0xFF4A7A65);
-    final dividerColor = isDark
-        ? Colors.white10
-        : const Color(0xFF00A37A).withValues(alpha: 0.12);
     final chevronColor = isDark
         ? Colors.white24
         : const Color(0xFF4A7A65).withValues(alpha: 0.4);
     return _SectionCard(
       isDark: isDark,
-      icon: Icons.build_outlined,
-      title: 'Preferencias Avanzadas',
+      icon: Icons.storage_outlined,
+      title: 'Almacenamiento',
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFF5252).withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: const Icon(Icons.delete_sweep_outlined,
+              color: Color(0xFFFF5252), size: 18),
+        ),
+        title: Text(
+          'Limpiar caché',
+          style: TextStyle(
+              color: textColor, fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          'Eliminar imágenes temporales',
+          style: TextStyle(color: subtitleColor, fontSize: 11),
+        ),
+        trailing: Icon(Icons.chevron_right, color: chevronColor),
+        onTap: () => _clearCache(context),
+      ),
+    );
+  }
+}
+
+// ── Help & About Section ──────────────────────────────────────────────────────
+
+class _HelpAndAboutSection extends StatelessWidget {
+  final bool isDark;
+  final String appVersion;
+  final VoidCallback onShare;
+  final VoidCallback onAbout;
+
+  const _HelpAndAboutSection({
+    required this.isDark,
+    required this.appVersion,
+    required this.onShare,
+    required this.onAbout,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final textColor = isDark ? Colors.white : const Color(0xFF0A1F16);
+    final subtitleColor = isDark ? Colors.white54 : cs.secondary;
+    final dividerColor =
+        isDark ? Colors.white10 : cs.primary.withValues(alpha: 0.12);
+    final chevronColor = isDark
+        ? Colors.white24
+        : cs.secondary.withValues(alpha: 0.45);
+    return _SectionCard(
+      isDark: isDark,
+      icon: Icons.help_outline,
+      title: 'Ayuda y acerca de',
       child: Column(
         children: [
           ListTile(
@@ -3260,32 +3166,22 @@ class _AdvancedSection extends StatelessWidget {
             leading: Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFF29B6F6).withValues(alpha: 0.15),
+                color: cs.primary.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.widgets_outlined,
-                  color: Color(0xFF29B6F6), size: 18),
+              child: Icon(Icons.share_outlined, color: cs.primary, size: 18),
             ),
             title: Text(
-              'Widget de Home Screen',
+              'Compartir MyLifeOS',
               style: TextStyle(
                   color: textColor, fontSize: 13, fontWeight: FontWeight.w600),
             ),
             subtitle: Text(
-              'Configurar widget en pantalla de inicio',
+              'Envía el instalador APK o el enlace de descarga',
               style: TextStyle(color: subtitleColor, fontSize: 11),
             ),
             trailing: Icon(Icons.chevron_right, color: chevronColor),
-            onTap: () {
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('🚧 Widget de Home Screen - Próximamente'),
-                    backgroundColor: Color(0xFF00C896),
-                  ),
-                );
-              }
-            },
+            onTap: onShare,
           ),
           Divider(height: 1, color: dividerColor),
           ListTile(
@@ -3293,23 +3189,22 @@ class _AdvancedSection extends StatelessWidget {
             leading: Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFFFF5252).withValues(alpha: 0.15),
+                color: cs.primary.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.delete_sweep_outlined,
-                  color: Color(0xFFFF5252), size: 18),
+              child: Icon(Icons.info_outline, color: cs.primary, size: 18),
             ),
             title: Text(
-              'Limpiar caché',
+              'Acerca de MyLifeOS',
               style: TextStyle(
                   color: textColor, fontSize: 13, fontWeight: FontWeight.w600),
             ),
             subtitle: Text(
-              'Eliminar imágenes temporales',
+              appVersion,
               style: TextStyle(color: subtitleColor, fontSize: 11),
             ),
             trailing: Icon(Icons.chevron_right, color: chevronColor),
-            onTap: () => _clearCache(context),
+            onTap: onAbout,
           ),
         ],
       ),
