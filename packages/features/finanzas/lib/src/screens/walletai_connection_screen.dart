@@ -67,11 +67,15 @@ class _WalletAIConnectionSettingsScreenState
   Future<void> _authenticateCloud() async {
     final user = _usernameController.text.trim();
     final pass = _passwordController.text;
-    if (user.length < 3 || pass.length < 6) {
+    final minPassLen = _isRegisterMode ? 8 : 6;
+    if (user.length < 3 || pass.length < minPassLen) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content:
-              Text('Ingresa usuario (mín. 3 chars) y contraseña (mín. 6).'),
+        SnackBar(
+          content: Text(
+            _isRegisterMode
+                ? 'Ingresa usuario (mín. 3 chars) y contraseña (mín. 8).'
+                : 'Ingresa usuario (mín. 3 chars) y contraseña (mín. 6).',
+          ),
           backgroundColor: Colors.orange,
         ),
       );

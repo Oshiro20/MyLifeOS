@@ -31,6 +31,7 @@ class _MyLifeOSUpdateDialogState extends State<MyLifeOSUpdateDialog> {
       await service.downloadAndInstall(
         url: widget.release.apkUrl,
         fileName: widget.release.fileName,
+        sha256Url: widget.release.sha256Url,
         onProgress: (progress) {
           if (mounted) {
             setState(() => _progress = progress);

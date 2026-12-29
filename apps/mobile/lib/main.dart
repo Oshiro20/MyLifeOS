@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -1098,6 +1099,13 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
       title: 'MyLifeOS',
       scaffoldMessengerKey: _scaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
+      locale: const Locale('es'),
+      supportedLocales: const [Locale('es'), Locale('en')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       theme: _buildLightTheme(),
       darkTheme: _buildDarkTheme(),
       themeMode: themeMode,
@@ -1154,6 +1162,18 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
           backgroundColor: Color(0xFF00C896),
           foregroundColor: Color(0xFF0A0F0D),
         ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF00C896),
+            foregroundColor: const Color(0xFF0A0F0D),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF00C896),
+            foregroundColor: const Color(0xFF0A0F0D),
+          ),
+        ),
         chipTheme: ChipThemeData(
           backgroundColor: const Color(0xFF152019),
           selectedColor: const Color(0xFF00C896).withValues(alpha: 0.2),
@@ -1162,16 +1182,17 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
         ),
       );
 
-  // ── Emerald Day (modo claro) ─────────────────────────────────────────────
+  // ── Emerald Day (modo claro — contraste WCAG AA) ─────────────────────────
   ThemeData _buildLightTheme() => ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF00A37A),
+          seedColor: const Color(0xFF00795A),
           brightness: Brightness.light,
           surface: const Color(0xFFF4FBF8),
-          primary: const Color(0xFF00A37A),
-          secondary: const Color(0xFF4A7A65),
+          primary: const Color(0xFF00795A),
+          onPrimary: Colors.white,
+          secondary: const Color(0xFF2D5242),
           tertiary: const Color(0xFFD32F2F),
           onSurface: const Color(0xFF0A1F16),
         ),
@@ -1184,44 +1205,56 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
             fontSize: 20,
             fontWeight: FontWeight.w700,
           ),
-          iconTheme: IconThemeData(color: Color(0xFF00A37A)),
+          iconTheme: IconThemeData(color: Color(0xFF00795A)),
         ),
         navigationBarTheme: NavigationBarThemeData(
           backgroundColor: const Color(0xFFFFFFFF),
-          indicatorColor: const Color(0x2200A37A),
+          indicatorColor: const Color(0x2200795A),
           labelTextStyle: WidgetStateProperty.all(
-            const TextStyle(color: Color(0xFF4A7A65), fontSize: 11),
+            const TextStyle(color: Color(0xFF2D5242), fontSize: 11.5),
           ),
           iconTheme: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.selected)) {
-              return const IconThemeData(color: Color(0xFF00A37A));
+              return const IconThemeData(color: Color(0xFF00795A));
             }
-            return const IconThemeData(color: Color(0xFF4A7A65));
+            return const IconThemeData(color: Color(0xFF2D5242));
           }),
         ),
         cardColor: const Color(0xFFFFFFFF),
-        dividerColor: const Color(0xFF00A37A).withValues(alpha: 0.15),
+        dividerColor: const Color(0xFF00795A).withValues(alpha: 0.15),
         textTheme: const TextTheme(
-          bodyMedium: TextStyle(color: Color(0xFF4A7A65)),
+          bodyMedium: TextStyle(color: Color(0xFF2D5242)),
           bodyLarge: TextStyle(color: Color(0xFF0A1F16)),
           titleLarge:
               TextStyle(color: Color(0xFF0A1F16), fontWeight: FontWeight.w700),
         ),
         floatingActionButtonTheme: const FloatingActionButtonThemeData(
-          backgroundColor: Color(0xFF00A37A),
-          foregroundColor: Color(0xFFFFFFFF),
+          backgroundColor: Color(0xFF00795A),
+          foregroundColor: Colors.white,
+        ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF00795A),
+            foregroundColor: Colors.white,
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF00795A),
+            foregroundColor: Colors.white,
+          ),
         ),
         chipTheme: ChipThemeData(
           backgroundColor: const Color(0xFFE0F7F0),
-          selectedColor: const Color(0xFF00A37A).withValues(alpha: 0.15),
+          selectedColor: const Color(0xFF00795A).withValues(alpha: 0.15),
           labelStyle: const TextStyle(color: Color(0xFF0A1F16)),
-          side: const BorderSide(color: Color(0xFF00A37A), width: 0.5),
+          side: const BorderSide(color: Color(0xFF00795A), width: 0.5),
         ),
         // Ensure dialogs and alerts have proper light mode text
         dialogTheme: const DialogThemeData(backgroundColor: Color(0xFFFFFFFF)),
         listTileTheme: const ListTileThemeData(
           textColor: Color(0xFF0A1F16),
-          iconColor: Color(0xFF4A7A65),
+          iconColor: Color(0xFF2D5242),
         ),
         snackBarTheme: const SnackBarThemeData(
           contentTextStyle: TextStyle(color: Color(0xFFFFFFFF)),

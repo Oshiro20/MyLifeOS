@@ -1274,46 +1274,57 @@ class _ThemeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final unselectedColor = isDark ? Colors.white54 : const Color(0xFF4A7A65);
+    final cs = Theme.of(context).colorScheme;
+    final primary = cs.primary;
+    final unselectedColor = isDark ? Colors.white70 : cs.secondary;
     return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          decoration: BoxDecoration(
-            color: selected
-                ? const Color(0xFF00C896).withValues(alpha: 0.2)
-                : isDark
-                    ? Colors.white.withValues(alpha: 0.05)
-                    : const Color(0xFF00A37A).withValues(alpha: 0.08),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: 'Tema $label',
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: selected
-                  ? const Color(0xFF00C896)
-                  : isDark
-                      ? Colors.white.withValues(alpha: 0.1)
-                      : const Color(0xFF00A37A).withValues(alpha: 0.2),
-              width: 1.5,
-            ),
-          ),
-          child: Column(
-            children: [
-              Icon(
-                icon,
-                size: 20,
-                color: selected ? const Color(0xFF00C896) : unselectedColor,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? const Color(0xFF00C896) : unselectedColor,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              decoration: BoxDecoration(
+                color: selected
+                    ? primary.withValues(alpha: isDark ? 0.2 : 0.14)
+                    : isDark
+                        ? Colors.white.withValues(alpha: 0.05)
+                        : primary.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: selected
+                      ? primary
+                      : isDark
+                          ? Colors.white.withValues(alpha: 0.12)
+                          : primary.withValues(alpha: 0.22),
+                  width: 1.5,
                 ),
               ),
-            ],
+              child: Column(
+                children: [
+                  Icon(
+                    icon,
+                    size: 20,
+                    color: selected ? primary : unselectedColor,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? primary : unselectedColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -1563,7 +1574,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                   obscureText: obscure,
                   decoration: InputDecoration(
                     labelText: 'Nueva contraseña',
-                    hintText: 'Mínimo 6 caracteres',
+                    hintText: 'Mínimo 8 caracteres',
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
                       icon: Icon(
@@ -1595,10 +1606,10 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                   : () async {
                       if (idCtrl.text.trim().isEmpty ||
                           keyCtrl.text.trim().length < 8 ||
-                          passCtrl.text.length < 6) {
+                          passCtrl.text.length < 8) {
                         setDialogState(() {
                           errorMsg =
-                              'Completa todos los campos (contraseña mín. 6).';
+                              'Completa todos los campos (contraseña mín. 8).';
                         });
                         return;
                       }
@@ -2207,7 +2218,7 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                     controller: newPassCtrl,
                     obscureText: true,
                     decoration: const InputDecoration(
-                      labelText: 'Nueva contraseña (mín. 6)',
+                      labelText: 'Nueva contraseña (mín. 8)',
                       prefixIcon: Icon(Icons.lock_reset),
                     ),
                   ),
@@ -2219,10 +2230,10 @@ class _BackupSectionState extends ConsumerState<_BackupSection> {
                           ? null
                           : () async {
                               if (curPassCtrl.text.isEmpty ||
-                                  newPassCtrl.text.length < 6) {
+                                  newPassCtrl.text.length < 8) {
                                 setDialogState(() {
                                   errorMsg =
-                                      'Ingresa contraseña actual y nueva (mín. 6).';
+                                      'Ingresa contraseña actual y nueva (mín. 8).';
                                 });
                                 return;
                               }
