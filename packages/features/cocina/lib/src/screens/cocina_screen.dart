@@ -264,12 +264,12 @@ class _CocinaScreenState extends ConsumerState<CocinaScreen>
                     const SizedBox(height: 6),
                     FloatingActionButton(
                       heroTag: 'import_tiktok',
-                      backgroundColor: const Color(0xFFFF4D4D),
+                      backgroundColor: const Color(0xFFB91C1C),
+                      foregroundColor: Colors.white,
                       onPressed: () {
                         context.go('/cocina/import');
                       },
-                      child:
-                          const Icon(Icons.movie_outlined, color: Colors.white),
+                      child: const Icon(Icons.movie_outlined),
                     ),
                   ],
                 ),
@@ -277,9 +277,10 @@ class _CocinaScreenState extends ConsumerState<CocinaScreen>
                 // Add recipe FAB
                 FloatingActionButton(
                   heroTag: 'add_recipe',
-                  backgroundColor: const Color(0xFF00C896),
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
                   onPressed: () => RecipesTab.openAddRecipeSheet(context, ref),
-                  child: const Icon(Icons.add, color: Colors.white),
+                  child: const Icon(Icons.add),
                 ),
               ],
             )

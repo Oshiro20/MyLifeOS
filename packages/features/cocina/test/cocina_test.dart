@@ -15,7 +15,6 @@ class _FakeGeminiRescueService extends GeminiService {
       : super(
           connectivity: ConnectivityService(),
           cache: OfflineCacheService(),
-          apiKey: '',
         );
 
   @override

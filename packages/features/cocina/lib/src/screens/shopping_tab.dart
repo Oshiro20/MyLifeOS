@@ -423,28 +423,30 @@ class _ShoppingTabState extends ConsumerState<ShoppingTab> {
               if (items.isNotEmpty) ...[
                 FloatingActionButton(
                   heroTag: 'share_shopping',
-                  backgroundColor: const Color(0xFF25D366),
+                  backgroundColor: const Color(0xFF15803D),
+                  foregroundColor: Colors.white,
                   mini: true,
                   onPressed: () => _shareList(context, items),
-                  child: const Icon(Icons.share, color: Colors.white),
+                  child: const Icon(Icons.share),
                 ),
                 const SizedBox(height: 12),
                 FloatingActionButton(
                   heroTag: 'clear_shopping',
-                  backgroundColor: const Color(0xFFFF5252),
+                  backgroundColor: const Color(0xFFB91C1C),
+                  foregroundColor: Colors.white,
                   mini: true,
                   onPressed: () => _confirmClearAll(context, ref),
-                  child: const Icon(Icons.delete_sweep, color: Colors.white),
+                  child: const Icon(Icons.delete_sweep),
                 ),
                 const SizedBox(height: 12),
               ],
               FloatingActionButton.extended(
                 heroTag: 'gen_shopping',
-                backgroundColor: const Color(0xFF00C896),
-                icon: const Icon(Icons.auto_awesome, color: Colors.white),
+                backgroundColor: Theme.of(context).colorScheme.primary,
+                foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                icon: const Icon(Icons.auto_awesome),
                 label: const Text('Generar lista',
-                    style: TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.w700)),
+                    style: TextStyle(fontWeight: FontWeight.w700)),
                 onPressed: () {
                   final recipesToUse = state.suggestions.isNotEmpty
                       ? state.suggestions

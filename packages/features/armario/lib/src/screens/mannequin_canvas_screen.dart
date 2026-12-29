@@ -526,10 +526,11 @@ class _MannequinCanvasScreenState extends ConsumerState<MannequinCanvasScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF00C896),
-        icon: const Icon(Icons.add_circle_outline, color: Colors.white),
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        foregroundColor: Theme.of(context).colorScheme.onPrimary,
+        icon: const Icon(Icons.add_circle_outline),
         label: const Text('Añadir Prenda',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            style: TextStyle(fontWeight: FontWeight.bold)),
         onPressed: _openGarmentPicker,
       ),
     );

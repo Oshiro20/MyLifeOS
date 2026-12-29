@@ -1004,9 +1004,10 @@ class _InventoryTabState extends ConsumerState<InventoryTab> with AppFeedback {
           bottom: 16,
           child: FloatingActionButton(
             heroTag: 'add_ingredient',
-            backgroundColor: const Color(0xFF00C896),
+            backgroundColor: Theme.of(context).colorScheme.primary,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
             onPressed: () => _showAddDialog(context, ref),
-            child: const Icon(Icons.add, color: Colors.white),
+            child: const Icon(Icons.add),
           ),
         ),
       ],

@@ -9,7 +9,6 @@ void main() {
       final service = GeminiService(
         connectivity: ConnectivityService(),
         cache: OfflineCacheService(),
-        apiKey: 'test_key',
       );
       // We expect this to fail or return null without real API auth in tests,
       // but the goal is to make it compile and not have unused variables.
@@ -22,7 +21,6 @@ void main() {
       final service = GeminiService(
         connectivity: ConnectivityService(),
         cache: OfflineCacheService(),
-        apiKey: 'test_key',
       );
       try {
         await service.generateText(prompt: 'Describe una manzana');

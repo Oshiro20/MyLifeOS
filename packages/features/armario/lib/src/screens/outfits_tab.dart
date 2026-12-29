@@ -175,14 +175,15 @@ class OutfitsTab extends ConsumerWidget {
           bottom: 16,
           child: FloatingActionButton(
             heroTag: 'add_outfit',
-            backgroundColor: const Color(0xFF00C896),
+            backgroundColor: Theme.of(context).colorScheme.primary,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
                     builder: (_) => const MannequinCanvasScreen()),
               );
             },
-            child: const Icon(Icons.add, color: Colors.white),
+            child: const Icon(Icons.add),
           ),
         ),
       ],

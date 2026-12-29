@@ -547,7 +547,8 @@ class _EvaluateTabState extends ConsumerState<EvaluateTab> {
               const SizedBox(width: 8),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF00C896),
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Theme.of(context).colorScheme.onPrimary,
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12)),
                   padding:
@@ -555,8 +556,7 @@ class _EvaluateTabState extends ConsumerState<EvaluateTab> {
                 ),
                 onPressed: () => _addIngredient(_ingredientCtrl.text),
                 child: const Text('Añadir',
-                    style: TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.w700)),
+                    style: TextStyle(fontWeight: FontWeight.w700)),
               ),
             ],
           ),
