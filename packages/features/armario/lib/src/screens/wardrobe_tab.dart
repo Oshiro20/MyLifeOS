@@ -198,9 +198,10 @@ class WardrobeTab extends ConsumerWidget with AppFeedback {
           bottom: 16,
           child: FloatingActionButton(
             heroTag: 'add_garment',
-            backgroundColor: const Color(0xFF00C896),
+            backgroundColor: Theme.of(context).colorScheme.primary,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
             onPressed: () => _showAddSheet(context, notifier, isShoesTab),
-            child: const Icon(Icons.add, color: Colors.white),
+            child: const Icon(Icons.add),
           ),
         ),
       ],

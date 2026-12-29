@@ -210,10 +210,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showAssistantChatSheet(context),
-        backgroundColor: const Color(0xFF00C896),
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        foregroundColor: Theme.of(context).colorScheme.onPrimary,
         label: const Text('Asistente IA',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        icon: const Icon(Icons.auto_awesome, color: Colors.white),
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        icon: const Icon(Icons.auto_awesome),
       ),
       body: RefreshIndicator(
         color: primary,
