@@ -2,7 +2,7 @@
 
 > [!IMPORTANT]
 > **Estado del Proyecto**: 🟢 PRODUCCIÓN ACTIVA
-> **Versión Actual**: v3.15.6
+> **Versión Actual**: v3.15.7
 > **Repositorio**: `Oshiro20/MyLifeOS`
 
 MyLifeOS es un aplicativo personal estructurado con **Clean Architecture** y arquitectura **Multi-Package**. Sigue un modelo **Offline-First** gestionado con Drift (SQLite), garantizando que las funcionalidades críticas operen sin depender de conexión a internet.

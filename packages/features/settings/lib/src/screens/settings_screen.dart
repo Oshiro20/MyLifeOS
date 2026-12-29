@@ -125,13 +125,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 width: 60,
                 height: 60,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF00C896), Color(0xFF4CAF82)],
-                  ),
+                  color: Theme.of(context).colorScheme.primary,
                   borderRadius: BorderRadius.circular(16),
                 ),
-                child:
-                    const Icon(Icons.dashboard, color: Colors.white, size: 32),
+                child: Icon(
+                  Icons.dashboard,
+                  color: Theme.of(context).colorScheme.onPrimary,
+                  size: 32,
+                ),
               ),
               const SizedBox(height: 16),
               Text(

@@ -301,8 +301,26 @@ class BackupService {
 
   /// Restaura un paquete ZIP V1 o V2 desde memoria.
   Future<BackupResult> restoreFromPackageBytes(List<int> zipBytes) async {
+    const maxArchiveEntries = 500;
+    const maxUncompressedBytes = 150 * 1024 * 1024; // 150 MB anti zip-bomb
     try {
       final archive = ZipDecoder().decodeBytes(zipBytes);
+      if (archive.files.length > maxArchiveEntries) {
+        return const BackupFailure(
+          'El archivo de respaldo excede el número máximo de archivos permitidos.',
+        );
+      }
+      var totalUncompressed = 0;
+      for (final f in archive.files) {
+        if (f.isFile) {
+          totalUncompressed += f.size;
+          if (totalUncompressed > maxUncompressedBytes) {
+            return const BackupFailure(
+              'El archivo de respaldo descomprimido excede el límite de seguridad.',
+            );
+          }
+        }
+      }
 
       final metaEntry = archive.findFile('metadata.json');
       final dbEntry = archive.findFile('mylifeos.sqlite');
@@ -366,6 +384,7 @@ class BackupService {
       // Restaurar fotos V2 si vienen incluidas
       int photosRestored = 0;
       final docsDir = await _getDocumentsDir();
+      final normalizedDocs = p.normalize(docsDir.path);
       for (final entry in archive.files) {
         if (!entry.isFile) continue;
         final name = entry.name.replaceAll('\\', '/');
@@ -374,8 +393,14 @@ class BackupService {
         if (rel.isEmpty ||
             rel.contains('..') ||
             rel.startsWith('/') ||
-            rel.startsWith('scanner/')) continue;
+            rel.startsWith('scanner/')) {
+          continue;
+        }
         final outFile = File(p.join(docsDir.path, rel));
+        final normalizedOut = p.normalize(outFile.path);
+        if (!normalizedOut.startsWith('$normalizedDocs${p.separator}')) {
+          continue;
+        }
         await outFile.parent.create(recursive: true);
         await outFile.writeAsBytes(entry.content as List<int>, flush: true);
         photosRestored++;

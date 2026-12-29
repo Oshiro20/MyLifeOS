@@ -1045,17 +1045,32 @@ class _MyLifeOSAppState extends ConsumerState<MyLifeOSApp>
 
   void _handleSharedMedia(List<SharedMediaFile> value) {
     if (value.isNotEmpty) {
-      final textOrUrl = value.first.path; // Url/Text defaults to path
+      final rawText = value.first.path.trim(); // Url/Text defaults to path
       ReceiveSharingIntent.instance.reset();
-      if (textOrUrl.isNotEmpty) {
-        _router.go('/cocina/import');
-        Future.delayed(const Duration(milliseconds: 500), () {
-          if (!mounted) return;
-          ref
-              .read(recipeImportProvider.notifier)
-              .importFromTikTokUrl(textOrUrl);
-        });
-      }
+      if (rawText.isEmpty || rawText.length > 2048) return;
+      final urlMatch = RegExp(r'https://[^\s]+', caseSensitive: false)
+          .firstMatch(rawText);
+      if (urlMatch == null) return;
+      final uri = Uri.tryParse(urlMatch.group(0)!);
+      final host = uri?.host.toLowerCase() ?? '';
+      const allowedHosts = [
+        'tiktok.com',
+        'instagram.com',
+        'youtube.com',
+        'youtu.be',
+        'facebook.com',
+        'fb.watch',
+      ];
+      final isAllowed = uri != null &&
+          uri.scheme == 'https' &&
+          allowedHosts.any((h) => host == h || host.endsWith('.$h'));
+      if (!isAllowed) return;
+      final cleanUrl = uri.toString();
+      _router.go('/cocina/import');
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (!mounted) return;
+        ref.read(recipeImportProvider.notifier).importFromTikTokUrl(cleanUrl);
+      });
     }
   }
 
