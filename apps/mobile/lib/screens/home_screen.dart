@@ -621,45 +621,53 @@ class _QuickAccessGrid extends ConsumerWidget {
       mainAxisSpacing: 12,
       childAspectRatio: 1.5,
       children: modules.map((m) {
-        return GestureDetector(
-          onTap: () => context.go(m.$1),
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: surface,
+        return Semantics(
+          button: true,
+          label: '${m.$3}: ${m.$4}',
+          child: Material(
+            color: surface,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
               borderRadius: BorderRadius.circular(16),
-              border: Border(left: BorderSide(color: m.$5, width: 3)),
-              boxShadow: [
-                BoxShadow(
-                  color: m.$5.withValues(alpha: isDark ? 0.1 : 0.06),
-                  blurRadius: 12,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Icon(m.$2, color: m.$5, size: 22),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(m.$4,
-                        style: TextStyle(
-                            color: m.$5,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14)),
-                    Text(m.$3,
-                        style: TextStyle(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.5),
-                            fontSize: 11)),
+              onTap: () => context.go(m.$1),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border(left: BorderSide(color: m.$5, width: 3)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: m.$5.withValues(alpha: isDark ? 0.1 : 0.06),
+                      blurRadius: 12,
+                      offset: const Offset(0, 2),
+                    ),
                   ],
                 ),
-              ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Icon(m.$2, color: m.$5, size: 22),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(m.$4,
+                            style: TextStyle(
+                                color: m.$5,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14)),
+                        Text(m.$3,
+                            style: TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.5),
+                                fontSize: 11)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         );
